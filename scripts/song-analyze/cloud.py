@@ -64,6 +64,36 @@ def pull(sid):
         c.executemany(f"INSERT INTO tg_audio VALUES ({','.join('?' * len(AUDIO))})", [[a.get(k) for k in AUDIO] for a in d['audio']])
         c.execute("INSERT INTO meta VALUES ('stemchans', ?)", [d['stemchans']])
         c.commit(); c.close()
+    if os.environ.get('GRACE_WORDS'): words_open()
+
+
+SLIDES = ('m', 's', 'ln', 'l', 'wa', 'parts', 'lines', 'rec', 'v', 'at')
+
+
+def words_open():
+    """"""
+    c = sqlite3.connect(os.environ['GRACE_DB'])
+    m = json.loads(c.execute('SELECT meta FROM resources').fetchone()[0] or '{}')
+    m.pop('ready', None); m['hand'] = m.get('hand') or 1
+    tm = m.setdefault('timing', {})
+    ch = {r[0] for r in c.execute("SELECT value FROM json_each((SELECT value FROM meta WHERE key = 'stemchans'))")} | {'-drive'}
+    sets = {}
+    for i, chan, name, cap in c.execute('SELECT id, channel, file_name, caption FROM tg_audio ORDER BY id'):
+        if chan in ch and cap != 'analyzer' and not re.match(r'\d{4}-\d\d-\d\d ', name or ''): sets.setdefault(chan == '-drive', []).append(i)
+    for ids in sets.values():
+        if len(ids) > 1 and not any(re.fullmatch(r'tg\d+', k) and int(k[2:]) in ids for k in tm) and tm.get('mt'): tm[f'tg{ids[0]}'] = dict(tm['mt'])
+    for k, x in tm.items():
+        if k == 'mt' or re.fullmatch(r'tg\d+', k): x['src'] = 'analyzer'
+    c.execute('UPDATE resources SET meta = ?', (json.dumps(m, ensure_ascii=False, separators=(',', ':')),))
+    c.commit(); c.close()
+
+
+def words_only(old, new):
+    """"""
+    if not old: return new
+    out = {**{k: v for k, v in old.items() if k not in SLIDES}, **{k: new[k] for k in SLIDES if k in new}}
+    if (old.get('s') or []) != (new.get('s') or []): out.pop('wd', None)
+    return out
 
 
 def state(path):
@@ -82,6 +112,9 @@ def changes():
     out = {'was': {'body': b0, **{k: was(f'$.{k}') for k in ('hand', 'ok', 'ready')}}}
     if b1 != b0: out['body'] = b1
     tm = {k: {'was': was(f'$.timing."{k}"'), 'now': t1[k]} for k in t1 if t1[k] != t0.get(k)}
+    if os.environ.get('GRACE_WORDS'):
+        out.pop('body', None); d1 = d0
+        tm = {k: {**v, 'now': words_only(t0.get(k), v['now'])} for k, v in tm.items() if (k in t0 or k == 'mt') and v['now'].get('lines') == 'service' and v['now'].get('ln') != (t0.get(k) or {}).get('ln')}
     if tm: out['timing'] = tm
     if m1.get('az') != m0.get('az') and m1.get('az'): out['az'] = m1['az']
     if (m1.get('ok') or {}).get('re') != (m0.get('ok') or {}).get('re'): out['re'] = m1['ok']['re']
@@ -93,9 +126,14 @@ def changes():
 
 def push(sid, journal=''):
     ch = changes()
+    if os.environ.get('GRACE_WORDS') and ch['was'].get('ok'): note(journal, '— слайди вже підтверджено — не змінюємо'); return False
+    if len(ch) == 1: return True
+    mt = (ch.get('timing') or {}).get('mt')
+    if os.environ.get('GRACE_WORDS') and not mt: ch = {'was': ch['was']}
     if len(ch) == 1: return True
     r = json.loads(get(f'{APP}/ext/song-db/{sid}', ch))
     if not r.get('ok') and journal: note(journal, '— пісню змінили під час аналізу, не записано — запустіть ще раз')
+    if r.get('ok') and os.environ.get('GRACE_WORDS') and mt and journal: note(journal, f'✓ записано: частин {sum(x[1] >= 0 for x in mt["now"]["m"])}, рядків {len(mt["now"]["ln"])}')
     if r.get('ok'): pull(sid)
     return bool(r.get('ok'))
 

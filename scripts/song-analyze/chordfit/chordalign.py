@@ -29,6 +29,7 @@ rows = [l.split(' ', 2) for l in open(f'{D}/list.txt').read().strip().split('\n'
 os.makedirs(f'{D}/st', exist_ok=True)
 cache = f'{D}/feat.npz'
 need = not (os.path.exists(cache) and os.path.exists(f'{D}/beats.json') and os.path.exists(f'{D}/btc.npz'))
+if not need and 'lc' not in np.load(cache).files: need = True
 if not need:
     zf = np.load(cache); roles = json.loads(str(zf['roles']))
 else:
@@ -88,7 +89,10 @@ if need:
         bc = librosa.feature.chroma_cqt(y=bass, sr=SR, hop_length=512, fmin=librosa.note_to_hz('C1'), n_octaves=3)
     else:
         bc = librosa.feature.chroma_cqt(y=harm, sr=SR, hop_length=512, fmin=librosa.note_to_hz('C1'), n_octaves=2)
-    np.savez_compressed(cache, bc=bc.astype(np.float16), roles=json.dumps(roles, ensure_ascii=False))
+    lq = np.abs(librosa.cqt(harm + 0.5 * bass, sr=SR, hop_length=512, fmin=librosa.note_to_hz('E1'), n_bins=26))
+    lc = np.zeros((12, lq.shape[1]), np.float32)
+    for i in range(26): lc[(4 + i) % 12] += lq[i]
+    np.savez_compressed(cache, bc=bc.astype(np.float16), lc=lc.astype(np.float16), roles=json.dumps(roles, ensure_ascii=False))
     if np.abs(bass).max() > 1e-4:
         y = librosa.resample(bass, orig_sr=SR, target_sr=11025)
         f, _, _ = librosa.pyin(y, fmin=30, fmax=260, sr=11025, frame_length=1024, hop_length=128)
@@ -96,7 +100,7 @@ if need:
         ok = np.isfinite(f) & (e > 0.03 * top); X = np.zeros((12, len(f)), np.float32)
         X[(np.round(librosa.hz_to_midi(np.where(ok, f, 55.0))).astype(int) % 12)[ok], np.where(ok)[0]] = e[ok] / top
         np.savez_compressed(f'{D}/bassp.npz', x=X.astype(np.float16))
-else: bc = zf['bc'].astype(np.float32)
+else: bc = zf['bc'].astype(np.float32); lc = zf['lc'].astype(np.float32)
 if os.path.exists(f'{D}/bassp.npz'):
     bx = np.load(f'{D}/bassp.npz')['x'].astype(np.float32); bx = bx[:, :bx.shape[1] // 2 * 2].reshape(12, -1, 2).sum(2)
     json.dump({'hop': 256 / 11025, 'pc': [int(k) if v > 0 else -1 for k, v in zip(bx.argmax(0), bx.max(0))]}, open(f'{D}/bassn.json', 'w'))
@@ -107,6 +111,23 @@ _det = 60 / float(np.median(np.diff(beats)))
 if _bpm and _det / _bpm > 1.6: half = beats.copy()
 else: half = np.sort(np.concatenate([beats, (beats[:-1] + beats[1:]) / 2]))
 edges = np.concatenate([half, [half[-1] + np.median(np.diff(half))]])
+
+
+def fresh():
+    c = np.concatenate([np.zeros((12, 1)), np.cumsum(lc, 1)], 1); tl2 = np.arange(lc.shape[1]) * 512 / SR
+    def avg(a, b):
+        i, j = np.searchsorted(tl2, a), np.searchsorted(tl2, b); j = np.maximum(j, i + 1); j = np.minimum(j, lc.shape[1]); i = np.minimum(i, j - 1)
+        return (c[:, j] - c[:, i]) / (j - i)
+    up = np.maximum(0, avg(half + 0.03, half + 0.33) - avg(half - 0.36, half - 0.06))
+    on = np.array([np.min(np.abs(beats - x)) < 0.05 for x in half]); W = 16
+    for i in range(12): up[i] = np.maximum(0, up[i] - np.array([np.median(up[i, max(0, q - W):q + W + 1][on[max(0, q - W):q + W + 1] == on[q]]) for q in range(up.shape[1])]) * 1.3)
+    top = up.max(0)
+    return up / np.maximum(1e-9, np.maximum(top, 0.5 * np.percentile(top, 75)))
+
+
+FR = fresh()
+json.dump({'t': [round(float(x), 2) for x in half], 'beat': [bool(np.min(np.abs(beats - x)) < 0.05) for x in half],
+           'down': [bool(len(downs) and np.min(np.abs(downs - x)) < 0.08) for x in half], 'f': [[round(float(v), 2) for v in FR[:, i]] for i in range(len(half))]}, open(f'{D}/low.json', 'w'))
 
 
 def unit_feats(a, b):

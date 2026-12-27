@@ -19,9 +19,8 @@ def model():
     if not _M:
         import torch
         from torchaudio.pipelines import MMS_FA
-        _M['dev'] = 'cpu'
-        _M['m'] = MMS_FA.get_model(with_star=True).to(_M['dev']).eval()
-        _M['d'] = MMS_FA.get_dict(star='*')
+        m = MMS_FA.get_model(with_star=True).to('cpu').eval()
+        _M.update(dev='cpu', d=MMS_FA.get_dict(star='*'), m=m)
     return _M
 
 

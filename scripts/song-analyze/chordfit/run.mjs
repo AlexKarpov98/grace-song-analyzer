@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
 import { chordHints, judge, rebuildSong, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
-import { keepSure, oneClock, sameButTime, snapToBass, unpinPedal } from "./soundfit.mjs";
+import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
 const HERE = import.meta.dirname, ROOT = path.resolve(HERE, "../../..");
 const arg = (k) => {
@@ -43,6 +43,14 @@ const heardWords = (id) => {
 const W = (s) => M.sectionWords(s).map((w) => w.text).join(" ");
 const K = (s) => (s.lines || []).flatMap((l) => l.filter((g) => g.chord).map((g) => g.chord)).join(" ");
 const sure = (m, B) => M.chordTrack(m, M.timingOf(m, B, "mt"), B, "mt").filter((e) => e.sure).length;
+const litOf = (m, B) => {
+  const tm = M.timingOf(m, B, "mt"), H = chordHints(M, m, B).passes, set = /* @__PURE__ */ new Set();
+  for (const e of M.chordTrack(m, tm, B, "mt")) if (e.sure) {
+    const p = H.findLastIndex((x) => x.run === e.run && x.t0 <= e.t + 0.05);
+    set.add(`${e.run}|${p}|${e.tok}${H[p]?.words ? "" : `|${e.t}`}`);
+  }
+  return set.size;
+};
 let bad = 0;
 for (const id of ids) {
   const D = path.join(WORK, String(id));
@@ -124,7 +132,7 @@ for (const id of ids) {
     const meta = JSON.parse(fs.readFileSync(`${D}/m.json`, "utf8")), mt = meta.timing.mt;
     const Al = JSON.parse(fs.readFileSync(`${D}/align.json`, "utf8")), P = JSON.parse(fs.readFileSync(`${D}/passes.json`, "utf8")).passes;
     const c = mt.c.map((x) => [...x]);
-    let nt = 0;
+    let nt = 0, held = [];
     if (!TIME) for (const mv of pr.moves || []) for (const a of Al.passes) {
       const ps = P[a.k];
       if (ps?.si !== mv.si) continue;
@@ -149,6 +157,7 @@ for (const id of ids) {
         const bn = JSON.parse(fs.readFileSync(`${D}/bassn.json`, "utf8")), b = snapToBass(mt.c, bn.pc, bn.hop, guessed);
         mt.c = b.c;
         nt += b.moves.length;
+        held = b.good || [];
         say(`   за басом: на місці ${b.ok} з ${b.seen}, поправлено ${b.moves.length}${b.moves.length ? ` (${b.moves.slice(0, 12).map((x) => `${x[0]} ${x[1]}→${x[2]}`).join("; ")})` : ""}`);
       } else say("   басової доріжки немає — час лише за акордами");
     }
@@ -161,7 +170,7 @@ for (const id of ids) {
     };
     pedal();
     const body = TIME ? b0 : pr.body, B0 = M.parseSong(b0), B1 = M.parseSong(body);
-    mt.s = M.sheetPrints(B1);
+    mt.s = partsList(mt, M.timingOf(meta, B1, "mt")?.map || [], M.sheetPrints(B1));
     let re = null, loops = /* @__PURE__ */ new Map();
     if (!m0.timing.mt.by && fs.existsSync(`${D}/btc.npz`)) {
       const H = chordHints(M, meta, B1);
@@ -197,16 +206,25 @@ for (const id of ids) {
       }
     }
     if (re?.better) pedal();
+    if (fs.existsSync(`${D}/low.json`) && (TIME || !mt.by)) {
+      const own = mt.by ? () => null : sungEnd(mt), lt = lowTimes(mt, chordHints(M, meta, B1).passes, JSON.parse(fs.readFileSync(`${D}/low.json`, "utf8")), own, held);
+      const was = { c: mt.c, m: mt.m }, n2 = litOf(meta, B1);
+      mt.c = lt.c;
+      mt.m = lt.m;
+      if (litOf(meta, B1) < n2) Object.assign(mt, was);
+      else for (const x of lt.moves) say(`   за нижньою нотою: прохід ${x[0] + 1}, ${typeof x[1] === "string" ? `${x[1]} ${x[2]}→${x[3]}` : `чути ${x[1]}% → ${x[2]}%`}`);
+    }
     if (B0.length !== B1.length || B0.some((s, i) => W(s) !== W(B1[i]) || K(s) !== K(B1[i]))) throw new Error("слова чи акорди тексту змінились — не пишу");
-    if (TIME && !sameButTime(m1.timing.mt, mt)) throw new Error("змінилось би щось, крім часу акордів, — не пишу");
-    const s0 = sure(m0, B0);
-    let s1 = sure(meta, B1);
+    const mute = new Set(M.timingOf(meta, B1, "mt").marks.filter((x) => x.si >= 0 && !M.sectionWords(B1[x.si]).length).map((x) => x.old));
+    if (TIME && !sameButTime(m1.timing.mt, mt, mute)) throw new Error("змінилось би щось, крім часу акордів, — не пишу");
+    const s0 = litOf(m0, B0);
+    let s1 = litOf(meta, B1);
     if (TIME && s1 < s0) {
       const k = keepSure(m1.timing.mt.c, mt.c, mt.m.map((x) => x[0]), (c2) => {
         const w = mt.c;
         mt.c = c2;
         try {
-          return sure(meta, B1);
+          return litOf(meta, B1);
         } finally {
           mt.c = w;
         }
@@ -224,7 +242,7 @@ for (const id of ids) {
     const m0t = m0.timing.mt;
     const changed = body !== b0 || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || JSON.stringify(mt.ln || []) !== JSON.stringify(m0t.ln || []);
     for (const a of pr.adds || []) say(`   пропоную додати ${a.ch} (частина ${a.si + 1}, ${a.t.map((t) => t.toFixed(1) + " с").join(", ")}) — не вписано`);
-    if (TIME) nt = mt.c.filter((x, i) => Math.abs(x[0] - (m0t.c[i]?.[0] ?? -9)) > 0.02).length;
+    if (TIME) nt = mt.c.filter((x) => !m0t.c.some((y) => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
     if (!changed && !m0t.rt && !TIME) {
       say("✓ змін немає — акорди вже на місці");
       continue;
