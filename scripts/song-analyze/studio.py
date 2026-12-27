@@ -178,7 +178,7 @@ def kyiv_now():
 
 def gemini_ok():
     n = kyiv_now()
-    if n.weekday() == 0: return 'понеділок — Gemini лишаємо для засідання ради'
+    if n.weekday() == 0: return 'понеділок — Gemini не беремо'
     used = (json.load(open(GEM_FILE)) if os.path.exists(GEM_FILE) else {}).get(n.strftime('%F'), 0)
     if used >= GEM_DAY: return f'сьогодні вже {used} пісень через Gemini (межа {GEM_DAY})'
     if not gem_key() and not (run.JOB or run.KEY): return 'немає ключа Gemini (GRACE_GEMINI_KEY чи ~/.grace-gemini-key)'

@@ -12,15 +12,17 @@ jobs:
   keys:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    env:
-      GRACE_APP: ${{ inputs.app }}
     steps:
-      - name: Квиток (не в журнал)
+      - name: Квиток і адреса (не в журнал)
         run: |
           J="$(jq -r '.inputs.job // ""' "$GITHUB_EVENT_PATH")"
           echo "$J" | grep -Eq '^[0-9]+\.[0-9]{10}\.[0-9a-f]{36}$' || { echo "::error::Немає квитка — запускайте із застосунку"; exit 1; }
           echo "::add-mask::$J"
           echo "GRACE_JOB=$J" >> "$GITHUB_ENV"
+          A="$(jq -r '.inputs.app // ""' "$GITHUB_EVENT_PATH")"
+          echo "$A" | grep -Eq '^https://[a-z0-9.-]+$' || { echo "::error::Немає адреси застосунку"; exit 1; }
+          echo "::add-mask::$A"
+          echo "GRACE_APP=$A" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }

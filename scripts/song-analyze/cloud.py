@@ -1,7 +1,9 @@
 """"""
 import json, os, re, sqlite3, sys, time, urllib.request
 
-APP = os.environ.get('GRACE_URL', 'https://grace-church-app.grace-church-app.workers.dev').rstrip('/')
+try: import site_env
+except ImportError: pass
+APP = os.environ.get('GRACE_URL', '').rstrip('/')
 HDR = {'user-agent': 'grace-song-service', **({'x-grace-job': os.environ['GRACE_JOB']} if os.environ.get('GRACE_JOB') else {'x-grace-key': os.environ.get('GRACE_EXT_KEY', '')})}
 MT = os.environ.get('GRACE_MT', os.path.expanduser('~/grace-mt'))
 WORK = os.path.join(os.environ.get('GRACE_WORK', os.path.expanduser('~/grace-work')), 'align')

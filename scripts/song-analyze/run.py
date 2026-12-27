@@ -2,7 +2,9 @@
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-URL = os.environ.get('GRACE_URL', 'https://grace-church-app.grace-church-app.workers.dev').rstrip('/')
+try: import site_env
+except ImportError: pass
+URL = os.environ.get('GRACE_URL', '').rstrip('/')
 KEY = os.environ.get('GRACE_EXT_KEY', '')
 JOB = os.environ.get('GRACE_JOB', '')
 DRIVE = os.environ.get('GRACE_DRIVE', '')

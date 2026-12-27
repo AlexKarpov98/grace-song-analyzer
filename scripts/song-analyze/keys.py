@@ -1,7 +1,9 @@
 import json, os, subprocess, sys, time, urllib.request
 import numpy as np, librosa
 
-APP = os.environ.get('GRACE_APP', 'https://grace-church-app.grace-church-app.workers.dev').rstrip('/')
+try: import site_env
+except ImportError: pass
+APP = os.environ.get('GRACE_APP', '').rstrip('/')
 HDR = {'user-agent': 'grace-track-keys'}
 if os.environ.get('GRACE_KEY'): HDR['x-grace-key'] = os.environ['GRACE_KEY']
 if os.environ.get('GRACE_JOB'): HDR['x-grace-job'] = os.environ['GRACE_JOB']

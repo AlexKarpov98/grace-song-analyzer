@@ -7,7 +7,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
 WORK = os.path.join(os.environ.get('GRACE_WORK', os.path.join(HERE, 'work')), 'align')
-DRIVE = os.environ.get('GRACE_DRIVE_TRACKS', 'grace:Мультитреки')
+try: import site_env
+except ImportError: pass
+DRIVE = os.environ.get('GRACE_DRIVE_TRACKS', '')
 SR, HOP = 22050, 256
 MIN_PART = 0.4
 FPS = SR / HOP
