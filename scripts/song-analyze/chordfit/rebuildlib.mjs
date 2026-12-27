@@ -1,0 +1,123 @@
+import { chordHints } from "../../../shared/chordRetime.js";
+import { toksOf, chordWords, chordHints as chordHints2 } from "../../../shared/chordRetime.js";
+const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11, H: 11 };
+const pc = (x) => {
+  const m = /^([A-H])([#b]?)/.exec(x || "");
+  return m ? (PC[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? 11 : 0)) % 12 : -1;
+};
+const rootOf = (ch) => pc(ch), bassOf = (ch) => {
+  const m = /\/([A-H][#b]?)/.exec(ch || "");
+  return m ? pc(m[1]) : pc(ch);
+};
+function judge(evs, passes, units) {
+  const lit = evs.filter((e) => e.tok >= 0).sort((a, b) => a.t - b.t), res = passes.map(() => ({ n: 0, ok: 0 }));
+  passes.forEach((p, k) => {
+    if (!p.toks.length) return;
+    const mine = lit.filter((e) => e.run === p.run);
+    for (const [t, r, b] of units) {
+      if (t < p.t0 || t >= p.t1 || r < 0 && b < 0) continue;
+      const e = mine.findLast((x) => x.t <= t + 0.03 && x.t >= p.t0 - 0.6);
+      res[k].n++;
+      if (e && (r >= 0 && rootOf(e.name) === r || b >= 0 && bassOf(e.name) === b)) res[k].ok++;
+    }
+  });
+  return res;
+}
+const share = (rs) => {
+  const n = rs.reduce((a, r) => a + r.n, 0);
+  return n ? rs.reduce((a, r) => a + r.ok, 0) / n : 0;
+};
+function assemble(mt, H, R, evs, keep = () => false) {
+  const m = mt.m.map((x) => [...x]), ln = (mt.ln || []).map((x) => [...x]), c = [];
+  const P = H.passes, lost = [];
+  P.forEach((p, k) => {
+    const old = () => evs.filter((e) => e.run === p.run && e.t >= p.t0 - 0.25 && (p.last ? e.t < p.t1 - 0.05 : e.t < p.t1)).map((e) => e.tok >= 0 ? [e.t, e.name, e.tok] : [e.t, e.ch]);
+    if (!p.toks.length) {
+      if (p.si >= 0) c.push(...(mt.c || []).filter((x) => x[0] >= p.t0 && x[0] < p.t1 - 0.05).map((x) => x.slice(0, 2)));
+      return;
+    }
+    if (keep(k)) {
+      c.push(...old());
+      return;
+    }
+    for (const [t, j] of R.passes[k]) {
+      let x = t;
+      if (p.p === 0 && x < p.t0 - 0.2) {
+        if (p.t0 - x > 0.6) {
+          lost.push([t, j]);
+          continue;
+        }
+        x = p.t0 - 0.2;
+      }
+      if (p.last && x >= p.t1 - 0.05) {
+        const nx = P[k + 1], lim = nx?.first ?? p.t1 + 0.6, to = +(x + 0.1).toFixed(2);
+        const next0 = nx && !keep(k + 1) ? R.passes[k + 1]?.[0]?.[0] ?? Infinity : -Infinity;
+        if (nx && to <= lim - 0.2 && to - 0.2 <= next0 && to - p.t1 < 1.5) {
+          const mk = m.find((q) => Math.abs(q[0] - p.t1) < 0.01);
+          if (mk) mk[0] = to;
+          for (const l of ln) if (Math.abs(l[0] - p.t1) < 0.06) l[0] = to;
+        } else if (x - p.t1 <= 0.35) x = p.t1 - 0.06;
+        else {
+          lost.push([t, j]);
+          continue;
+        }
+      }
+      c.push([+x.toFixed(2), p.toks[j], j]);
+    }
+  });
+  c.sort((a, b) => a[0] - b[0]);
+  return { ...mt, m, c: c.filter((x, i) => i === c.length - 1 || c[i + 1][0] - x[0] >= 0.1), ...mt.ln ? { ln } : {}, lost };
+}
+function rebuildSong(M, meta, B, R, H = chordHints(M, meta, B)) {
+  const mt = meta.timing.mt, track = (x) => {
+    const m = { ...meta, timing: { ...meta.timing, mt: x } };
+    return M.chordTrack(m, M.timingOf(m, B, "mt"), B, "mt");
+  };
+  const T = track(mt), a = judge(T, H.passes, R.units), sh = (x) => x.n ? x.ok / x.n : 0;
+  const make = (keep) => {
+    const { lost, ...x } = assemble(mt, H, R, T, keep), t = track(x);
+    return { mt: x, lost, t, b: judge(t, H.passes, R.units) };
+  };
+  let g = make(() => false);
+  const kept = new Set(H.passes.map((p, k) => sh(g.b[k]) < sh(a[k]) - 0.03 ? k : -1).filter((k) => k >= 0));
+  if (kept.size) g = make((k) => kept.has(k));
+  const sure = (t) => t.filter((e) => e.sure).length;
+  const res = {
+    mt: g.mt,
+    old: share(a),
+    now: share(g.b),
+    sure0: sure(T),
+    sure1: sure(g.t),
+    kept: kept.size,
+    lost: g.lost.length,
+    moved: g.mt.m.filter((x, i) => x[0] !== mt.m[i][0]).length,
+    words: overWords(T, H.passes).n,
+    over0: overWords(T, H.passes).share,
+    over1: overWords(g.t, H.passes).share,
+    fit: R.fit ?? 1,
+    chance: R.chance ?? 0
+  };
+  return { ...res, better: isBetter(res) };
+}
+function overWords(evs, passes) {
+  let n = 0, ok = 0;
+  for (const p of passes) p.toks.forEach((_, j) => {
+    const h = p.hint[j];
+    if (h == null) return;
+    n++;
+    if (evs.some((e) => e.run === p.run && e.tok === j && Math.abs(e.t - h) <= 0.6)) ok++;
+  });
+  return { n, share: n ? ok / n : 0 };
+}
+const isBetter = (x) => x.now >= 0.75 && x.sure1 >= x.sure0 && (x.now >= x.old + 0.04 || x.now >= x.old - 5e-3 && x.sure1 >= x.sure0 * 1.25) && (x.words >= 15 ? x.over1 >= x.over0 - 0.07 && x.fit >= x.chance : x.fit >= x.chance + (x.old < 0.2 ? 0.05 : 0.1));
+export {
+  assemble,
+  chordHints2 as chordHints,
+  chordWords,
+  isBetter,
+  judge,
+  overWords,
+  rebuildSong,
+  share,
+  toksOf
+};

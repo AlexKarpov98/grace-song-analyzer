@@ -1,0 +1,5 @@
+{
+  "name": "song-analyzer",
+  "private": true,
+  "type": "module"
+}

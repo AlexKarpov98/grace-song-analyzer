@@ -1,0 +1,99 @@
+# Розмітка пісні чи звірка акордів. Запускає застосунок (workflow_dispatch) із квитком лише на цю пісню; секретів у репозиторії немає.
+# Журнал публічний: увесь вивід скриптів — у файл на сервері, він зникає разом із ним; подробиці невдачі отримує лише застосунок.
+name: song-service
+run-name: Розмітка за записом · пісня ${{ inputs.ids }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids: { description: 'id пісні', required: true }
+      job: { description: 'квиток застосунку', required: true }
+      app: { description: 'адреса застосунку', required: true }
+      mode: { description: 'chords — лише час акордів; check — повна розмітка без запису, порівняти з наявною', required: false, default: '' }
+concurrency: { group: 'song-${{ inputs.ids }}', cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      SID: ${{ inputs.ids }}
+      MODE: ${{ inputs.mode }}
+      GRACE_URL: ${{ inputs.app }}
+      GRACE_DB: /home/runner/song.db
+      GRACE_CHECK: ${{ inputs.mode == 'check' && '1' || '' }}
+      GRACE_NO_RECS: ${{ inputs.mode == 'chords' && '1' || '' }}
+      GRACE_MT: /home/runner/grace-mt
+      GRACE_MODELS: /home/runner/grace-models
+      GRACE_WORK: /home/runner/grace-work
+      GRACE_DRIVE_TRACKS: grace:/home/runner/grace-mt
+      RCLONE_CONFIG_GRACE_TYPE: local
+      GRACE_THREADS: '4'
+      LOG1: /home/runner/a.log
+      LOG2: /home/runner/b.log
+    steps:
+      - name: Квиток (не в журнал)
+        run: |
+          J="$(jq -r '.inputs.job // ""' "$GITHUB_EVENT_PATH")"
+          echo "$J" | grep -Eq '^[0-9]+\.[0-9]{10}\.[0-9a-f]{36}$' || { echo "::error::Немає квитка — запускайте із застосунку"; exit 1; }
+          echo "::add-mask::$J"
+          echo "GRACE_JOB=$J" >> "$GITHUB_ENV"
+      - name: Перевірка
+        run: echo "$SID" | grep -Eq '^[0-9]+$' && touch "$LOG1" "$LOG2"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: scripts/song-analyze/requirements.txt }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - name: Пісня з застосунку
+        working-directory: scripts/song-analyze
+        run: python cloud.py db "$SID" >> "$LOG1" 2>&1 && python cloud.py fetch "$SID" >> "$LOG1" 2>&1
+      - name: Бібліотеки
+        working-directory: scripts/song-analyze
+        run: |
+          python cloud.py stage "$SID" setup > /dev/null 2>&1
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rclone > /dev/null
+          pip install -q "torch==2.8.0" "torchaudio==2.8.0" "torchvision==0.23.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r requirements.txt
+      - name: Моделі з кешу
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+            ~/grace-models
+          key: models-v1-${{ inputs.mode == 'chords' && 'chords' || 'full' }}
+      - name: Частини й акорди під доріжки
+        if: ${{ inputs.mode == '' }}
+        working-directory: scripts/song-analyze
+        run: |
+          python cloud.py stage "$SID" studio > /dev/null 2>&1
+          python studio.py --ids "$SID" --apply >> "$LOG1" 2>&1
+          python cloud.py push "$SID" "$LOG1" >> "$LOG1" 2>&1
+      - name: Рядки за записом
+        if: ${{ inputs.mode != 'chords' }}
+        working-directory: scripts/song-analyze
+        run: |
+          python cloud.py stage "$SID" service > /dev/null 2>&1
+          python service.py --ids "$SID" --gate --cubase --truth --apply >> "$LOG2" 2>&1
+          [ "$MODE" = check ] || python cloud.py push "$SID" "$LOG2" >> "$LOG2" 2>&1
+      - name: Час акордів за звуком доріжок
+        if: ${{ !cancelled() && env.GRACE_JOB != '' }}
+        continue-on-error: ${{ inputs.mode != 'chords' }}
+        working-directory: scripts/song-analyze
+        run: |
+          python cloud.py stage "$SID" chords > /dev/null 2>&1
+          T="$(ls -d "$GRACE_MT"/*/ | head -1)"
+          if [ "$MODE" = chords ]; then L="$LOG2"; else L=/home/runner/c.log; fi
+          node chordfit/run.mjs --ids "$SID" --py python --dir "$GRACE_WORK/chordfit" --tracks "$T" $([ "$MODE" = chords ] && echo --time-only) --apply >> "$L" 2>&1
+          [ "$MODE" = check ] || python cloud.py push "$SID" "$L" >> "$L" 2>&1
+      - name: Порівняння з наявною розміткою
+        if: ${{ inputs.mode == 'check' }}
+        working-directory: scripts/song-analyze
+        run: python cloud.py check "$SID" "$LOG2" >> "$LOG2" 2>&1
+      - name: Повідомити застосунок
+        if: ${{ always() }}
+        working-directory: scripts/song-analyze
+        run: |
+          [ "$MODE" = '' ] && A="$LOG1" || A="$LOG2"
+          [ -s "$LOG2" ] || A="$LOG1"
+          python cloud.py done "$SID" "$A" "$([ -s "$LOG2" ] && echo "$LOG2" || echo "$LOG1")" > /dev/null 2>&1 || echo "::warning::Застосунок не повідомлено"

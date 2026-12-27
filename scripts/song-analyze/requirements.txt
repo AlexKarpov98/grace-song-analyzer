@@ -1,0 +1,13 @@
+torch
+torchaudio
+demucs
+beat-this
+faster-whisper
+librosa
+soundfile
+numpy
+scipy
+safetensors
+huggingface_hub
+yt-dlp
+audio-separator[cpu]

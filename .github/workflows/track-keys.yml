@@ -1,0 +1,36 @@
+# Тональність доріжок мультитреку і їх збіг у часі з фонограмою. У журналі — лише кількість.
+name: track-keys
+run-name: Тональність доріжок
+on:
+  workflow_dispatch:
+    inputs:
+      job: { description: 'квиток застосунку', required: true }
+      app: { description: 'адреса застосунку', required: true }
+concurrency: { group: track-keys, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GRACE_APP: ${{ inputs.app }}
+    steps:
+      - name: Квиток (не в журнал)
+        run: |
+          J="$(jq -r '.inputs.job // ""' "$GITHUB_EVENT_PATH")"
+          echo "$J" | grep -Eq '^[0-9]+\.[0-9]{10}\.[0-9a-f]{36}$' || { echo "::error::Немає квитка — запускайте із застосунку"; exit 1; }
+          echo "::add-mask::$J"
+          echo "GRACE_JOB=$J" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ffmpeg і бібліотеки
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q librosa numpy soundfile scipy
+      - name: Перевірити тональність
+        env: { GRACE_MINUTES: '40' }
+        run: python scripts/song-analyze/keys.py > keys.log 2>&1 || R=$?; grep '^Готово' keys.log || true; exit ${R:-0}
+      - name: Доріжки в такт із фонограмою
+        env: { GRACE_MINUTES: '30' }
+        run: python scripts/song-analyze/autoalign.py > align.log 2>&1 || R=$?; grep '^Готово' align.log || true; exit ${R:-0}
