@@ -25,14 +25,36 @@ def expected(order, names, SL):
     return out or None
 
 
+def unfold(m, names, SL, order, ln=()):
+    """"""
+    want = expected(order, names, SL)
+    if not want: return m
+    same = lambda a, b: a == b or SL[a] == SL[b]
+    sung = lambda si: 0 <= si < len(SL) and bool(SL[si])
+    out, p = [], 0
+    for k, (t, si) in enumerate(m):
+        out.append([t, si])
+        if not sung(si): continue
+        if p >= len(want) or not same(want[p], si): return m
+        p += 1; more = 0
+        rest = [x for _, x in m[k + 1:] if sung(x)]
+        while p + more < len(want) and same(want[p + more], si) and len(want) - p - more > len(rest) and not (rest and same(rest[0], si)): more += 1
+        if not more or k + 1 >= len(m): continue
+        end = m[k + 1][0]; at = [x[0] for x in ln if x[1] == si and x[2] == 0 and t + 1 < x[0] < end - 1]
+        if len(at) != more: at = [round(t + (end - t) * i / (more + 1), 2) for i in range(1, more + 1)]
+        out += [[a, si] for a in at]; p += more
+    return out if p == len(want) else m
+
+
 def why_not(m, names, SL, order):
     """"""
     have = [si for _, si in m if 0 <= si < len(SL) and SL[si]]
     if len(m) < 3 or not have: return 'частини пісні ще не розставлено в часі'
     if len(names) != len(SL): return 'частини в розмітці не ті, що в тексті'
     want = expected(order, names, SL)
-    if want and want != have:
-        k = next((i for i, (a, b) in enumerate(zip(want, have)) if a != b), min(len(want), len(have)))
+    eq = lambda a, b: a == b or SL[a] == SL[b]
+    if want and not (len(want) == len(have) and all(map(eq, want, have))):
+        k = next((i for i, (a, b) in enumerate(zip(want, have)) if not eq(a, b)), min(len(want), len(have)))
         a, b = (names[x[k]] if k < len(x) else 'кінець' for x in (want, have))
         return f'частини в розмітці не в порядку пісні: за порядком «{a}», у розмітці «{b}»'
     return ''
@@ -110,6 +132,7 @@ def main(sid):
     if not song: return 'немає треків пісні'
     if not body.strip(): return 'немає тексту пісні'
     SL, names = sv.song_lines(body), [x[0] for x in mt.get('s') or []]
+    if len(names) == len(SL): mt = {**mt, 'm': unfold(mt.get('m') or [], names, SL, meta.get('order'), mt.get('ln') or []), 'm0': mt.get('m') or []}
     bad = why_not(mt.get('m') or [], names, SL, meta.get('order'))
     if bad: return bad
     d = os.path.join(at.WORK, f'svc-{sid}'); os.makedirs(d, exist_ok=True)
@@ -145,8 +168,8 @@ def main(sid):
         now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
         new = {'m': m, 's': mt['s'], 'ln': ln, 'l': l, 'wa': wa, 'lines': 'service', 'at': now, 'parts': mt.get('parts') or 'service'}
         for k, t in tm.items():
-            if k != 'mt' and (not re.fullmatch(r'tg\d+', k) or [v[1] for v in t.get('m') or []] != [v[1] for v in mt['m']]): continue
-            ds = sorted(a[0] - b[0] for a, b in zip(t['m'], mt['m'])); sh = ds[len(ds) // 2]
+            if k != 'mt' and (not re.fullmatch(r'tg\d+', k) or [v[1] for v in t.get('m') or []] != [v[1] for v in mt['m0']]): continue
+            ds = sorted(a[0] - b[0] for a, b in zip(t['m'], mt['m0'])); sh = ds[len(ds) // 2]
             if ds[-1] - ds[0] > 1: continue
             mv = lambda v: [[round(max(0.0, y[0] + sh), 2), *y[1:]] for y in v]
             tm[k] = {**t, **new, 's': t['s'], **{f: mv(new[f]) for f in ('m', 'ln', 'l', 'wa')}}

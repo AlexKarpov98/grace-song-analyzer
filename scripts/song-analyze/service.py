@@ -289,6 +289,10 @@ def merge(song, own, cur, t, off, dur, gt=None, cues=(), kinds=(), W=(), body=''
     if len(ln) < 4: return f'у свої частини лягло лише {len(ln)} рядків — не записуємо'
     def gate():
         pct = REL['found'] / REL['want']
+        if os.environ.get('GRACE_WORDS') and body2 == body:
+            import slides
+            sl, od = song_lines(body), json.loads(at.d1(f"SELECT meta FROM resources WHERE id = {int(song['id'])}")[0]['meta'] or '{}').get('order')
+            if bad := slides.why_not(slides.unfold(m, [x[0] for x in s2], sl, od), [x[0] for x in s2], sl, od): return bad
         log(f'   за словами запису знайдено {REL["found"]} з {REL["want"]} рядків ({pct:.0%})')
         if pct < 0.8 and not (FA and (FA['conf'] >= 0.9 or (pct >= 0.75 and FA['conf'] >= 0.85))): return f'знайдено лише {pct:.0%} рядків за словами запису{f", у звуці — {FA[chr(99) + chr(111) + chr(110) + chr(102)]:.0%}" if FA else ""} — не записуємо (потрібно ≥ 80%, ≥ 75% і ≥ 85% у звуці, або ≥ 90% у звуці)'
         if FA and FA.get('unheard'): return f'частину {", ".join(FA["unheard"][:3])} не чути в записі — не записуємо'

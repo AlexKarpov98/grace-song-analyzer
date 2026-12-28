@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
 import { chordHints, judge, rebuildPlain, rebuildSong, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
-import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal } from "./soundfit.mjs";
+import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal, keepHandTimes } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
 const HERE = import.meta.dirname, ROOT = path.resolve(HERE, "../../..");
 const arg = (k) => {
@@ -229,6 +229,9 @@ for (const id of ids) {
         say("   частини без слів:", String(ex.stderr || ex).trim().split("\n").pop());
       }
     }
+    const hand = keepHandTimes(m0.timing.mt.c, mt.c, m0.timing.mt.hc);
+    mt.c = hand.c;
+    if (hand.n) say(`   поставлені вручну — на місці: ${hand.n}`);
     const s0 = litOf(m0, B0);
     let s1 = litOf(meta, B1);
     if (TIME && s1 < s0) {

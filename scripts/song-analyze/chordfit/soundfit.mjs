@@ -122,6 +122,28 @@ function keepSure(was, now, marks, sure, want) {
   }
   return { c, n, back };
 }
+function keepHandTimes(was, now, hc) {
+  const own = (was || []).filter((x) => (hc || []).some((t) => Math.abs(t - x[0]) < 0.03));
+  if (!own.length) return { c: now, n: 0 };
+  const c = now.map((x) => [...x]), taken = /* @__PURE__ */ new Set();
+  let n = 0;
+  for (const h of own) {
+    const near = c.map((x2, i) => [Math.abs(x2[0] - h[0]), i]).filter(([d, i]) => c[i][1] === h[1] && d < 4 && !taken.has(c[i])).sort((a, b) => a[0] - b[0])[0];
+    const x = near ? c[near[1]] : [...h];
+    if (!near) c.push(x);
+    if (!near || near[0] > 0.02) n++;
+    x[0] = h[0];
+    taken.add(x);
+  }
+  const old = (x) => (was || []).filter((y) => y[1] === x[1] && (y[2] == null || x[2] == null || y[2] === x[2])).sort((a, b) => Math.abs(a[0] - x[0]) - Math.abs(b[0] - x[0]))[0];
+  for (const x of c) {
+    if (taken.has(x)) continue;
+    const o = old(x);
+    if (!o || Math.abs(o[0] - x[0]) > 4) continue;
+    if (own.some((h) => o[0] < h[0] !== x[0] < h[0] || Math.abs(x[0] - h[0]) < 0.1)) x[0] = o[0];
+  }
+  return { c: c.sort((a, b) => a[0] - b[0]), n };
+}
 function sameButTime(was, now, wordless = /* @__PURE__ */ new Set()) {
   const J = JSON.stringify, id = (x) => `${x[1]}|${x[2] ?? ""}`, left = /* @__PURE__ */ new Map();
   for (const x of was.c || []) left.set(x[1], (left.get(x[1]) || 0) + 1);
@@ -264,6 +286,7 @@ export {
   bassOf,
   fitLow,
   isSlash,
+  keepHandTimes,
   keepSure,
   lowHeard,
   lowShift,
