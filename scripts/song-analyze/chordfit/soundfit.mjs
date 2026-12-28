@@ -144,6 +144,19 @@ function keepHandTimes(was, now, hc) {
   }
   return { c: c.sort((a, b) => a[0] - b[0]), n };
 }
+function firstToMark(c, marks, hc = []) {
+  const out = c.map((x) => [...x]), t = [], ask = [];
+  marks.forEach(([b, si], k) => {
+    const a = marks[k - 1]?.[0] ?? 0, next = out.findIndex((x) => x[0] >= b - 0.3), i = next - 1;
+    if (k < 1 || si < 0 || i < 1 || out[i][2] !== 0 || out[next][2] !== 1 || out[i - 1][2] == null || out[i - 1][2] === 0) return;
+    if (out[i][0] < Math.max(a, b - 4) || (hc || []).some((h) => Math.abs(h - out[i][0]) < 0.03)) return;
+    const same = out[i][1] === out[i - 1][1];
+    out[i][0] = b;
+    t.push(b);
+    if (!same) ask.push(b);
+  });
+  return { c: out, t, ask };
+}
 function sameButTime(was, now, wordless = /* @__PURE__ */ new Set()) {
   const J = JSON.stringify, id = (x) => `${x[1]}|${x[2] ?? ""}`, left = /* @__PURE__ */ new Map();
   for (const x of was.c || []) left.set(x[1], (left.get(x[1]) || 0) + 1);
@@ -284,6 +297,7 @@ function partsList(rec, map, prints) {
 export {
   bassNotes,
   bassOf,
+  firstToMark,
   fitLow,
   isSlash,
   keepHandTimes,

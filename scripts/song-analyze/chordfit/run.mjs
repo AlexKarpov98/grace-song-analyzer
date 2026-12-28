@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
 import { chordHints, judge, rebuildPlain, rebuildSong, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
-import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal, keepHandTimes } from "./soundfit.mjs";
+import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstToMark } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
 const HERE = import.meta.dirname, ROOT = path.resolve(HERE, "../../..");
 const arg = (k) => {
@@ -105,9 +105,14 @@ for (const id of ids) {
         for (const a of add) say(`   співають, а в розмітці немає: ${B[a.si].name} о ${a.t} с`);
       }
     }
+    const first = TIME ? firstToMark(m1.timing.mt.c, m1.timing.mt.m, m0.timing.mt.hc) : { t: [], ask: [] };
+    if (first.t.length) {
+      m1.timing.mt.c = first.c;
+      say(`   перший акорд частини — за її міткою: ${first.t.join(", ")}`);
+    }
     const rough = TIME ? retimeChords(M, m1, M.parseSong(b0), "mt") : null;
     if (rough) m1.timing.mt.c = rough.c;
-    const guessed = [...m0.timing.mt.rt?.t || [], ...rough?.t || []];
+    const guessed = [...m0.timing.mt.rt?.t || [], ...rough?.t || [], ...first.ask];
     fs.writeFileSync(`${D}/b.txt`, b0);
     fs.writeFileSync(`${D}/m.json`, JSON.stringify(m1));
     const env = TRACKS ? { CHORDFIT_TRACKS: TRACKS } : {};

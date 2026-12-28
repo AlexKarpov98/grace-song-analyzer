@@ -60,6 +60,9 @@ def why_not(m, names, SL, order):
     return ''
 
 
+TAIL = 6.0
+
+
 def fit(m, SL, align, dur, off=0.0):
     """"""
     out = []
@@ -67,11 +70,29 @@ def fit(m, SL, align, dur, off=0.0):
         si = m[k][1]
         if not (0 <= si < len(SL)) or not SL[si]: continue
         q = next((q for q in range(k + 1, len(m)) if m[q][1] < 0 or (m[q][1] < len(SL) and SL[m[q][1]])), len(m) - 1)
-        lo, hi = max(0.0, m[k][0] - 1.5 - off), min(dur, m[q][0] + 0.5 - off)
+        lo, hi = max(0.0, m[k][0] - 1.5 - off), min(dur, m[q][0] + 0.5 - off, m[k + 1][0] + TAIL - off)
         r = align([' '.join(x) if isinstance(x, list) else x for x in SL[si]], lo, hi) if hi - lo > 1.5 else [None] * len(SL[si])
         for li, x in enumerate(r):
             out.append({'k': k, 'si': si, 'li': li, 't': x['t'] + off if x else None, 'p': x['p'] if x else 0.0, 'w': [[w[0] + off, w[1] + off] for w in x['w']] if x else []})
-    return out
+    return seam(out, m, SL, align, dur, off)
+
+
+def seam(rows, m, SL, align, dur, off=0.0):
+    """"""
+    text = lambda si: [' '.join(x) if isinstance(x, list) else x for x in SL[si]]
+    by = {}
+    for r in rows: by.setdefault(r['k'], []).append(r)
+    for k in sorted(by):
+        a, b = by[k], by.get(k + 1)
+        if not b or not a[-1]['w'] or not b[0]['w'] or a[-1]['w'][-1][1] <= b[0]['t'] - 0.7: continue
+        lo, hi = max(0.0, m[k][0] - 1.5 - off), min(dur, m[k + 2][0] + 0.5 - off)
+        z = align(text(m[k][1]) + text(m[k + 1][1]), lo, hi)
+        if len(z) <= len(a): continue
+        x, y = z[len(a) - 1], z[len(a)]
+        if not x or not y or x['p'] < max(0.03, a[-1]['p']) or y['t'] < x['w'][-1][1] - 0.05: continue
+        for r, v in ((a[-1], x), (b[0], y)): r.update(t=v['t'] + off, p=v['p'], w=[[w[0] + off, w[1] + off] for w in v['w']])
+        if m[k + 1][0] < x['w'][-1][1] + off - 0.3: m[k + 1][0] = round(y['t'] + off, 2)
+    return rows
 
 
 def settle(rows, m):
@@ -154,13 +175,14 @@ def main(sid):
         os.makedirs(rd, exist_ok=True)
         if not os.path.exists(os.path.join(rd, 'em.npz')) and not os.path.exists(os.path.join(rd, 'vocals.wav')): run.step('sep.py', run.fetch(p, rd), rd)
         em = falign.cached(rd); end = em[0].shape[0] * em[1]
-        tries = []
+        tries, m1 = [], {}
         for x in dict.fromkeys([0.0, *dl]):
-            rows = fit(mt['m'], SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
+            m1[x] = [list(v) for v in mt['m']]
+            rows = fit(m1[x], SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
             mid = middle(rows)
-            tries.append((mid, settle(rows, mt['m']), x, rows))
+            tries.append((mid, settle(rows, m1[x]), x, rows))
         mid, share, x, rows = max(tries, key=lambda v: v[0])
-        m, ln, l, wa = lines(rows, mt['m']); fl = late(rows, ln)
+        m, ln, l, wa = lines(rows, m1[x]); fl = late(rows, ln)
         log(f'   почуто {share:.0%} рядків з {len(rows)}, збіг {mid:.2f}{f", годинник {x:+.2f} с" if x else ""}{f", надто коротких {fl}" if fl else ""}')
         if share < NEED: said = f'у записі почуто лише {share:.0%} рядків (потрібно {NEED:.0%})'; continue
         if mid < MID: said = 'спів на записі не збігається зі структурою пісні — перевірте порядок частин'; continue
