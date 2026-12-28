@@ -42,6 +42,35 @@ def offset(T, path):
     return None, len(ok), len(lags)
 
 
+def cubase_pace(maps):
+    """"""
+    out = []
+    for m in maps:
+        s = json.loads(m or '[]')
+        if len(s) == 1 and len(s[0]) > 3 and s[0][3] and abs(s[0][3] - 1) > 0.002 and abs(s[0][3] - 1) < 0.1: out.append((float(s[0][0]), float(s[0][3])))
+    return sorted(set(out))
+
+
+def stretched(T, V, paces):
+    """"""
+    import numpy as np
+    F = at.FPS
+    def curve(A):
+        c, l = at.xcorr(A[0], V[0])
+        for q in range(12): c = c + 0.5 * at.xcorr(A[1][q], V[1][q])[0] / 12
+        n = np.minimum(len(A[0]), l + len(V[0])) - np.maximum(0, l)
+        return l / F, np.where(n > 30 * F, c / np.sqrt(np.maximum(n, 1)), -9.0)
+    plain, best = float(np.max(curve(T)[1])), None
+    for a, k in paces:
+        i, g = np.arange(int(len(T[0]) / k)) * k, np.arange(len(T[0]))
+        l, c = curve((np.interp(i, g, T[0]), np.array([np.interp(i, g, x) for x in T[1]])))
+        w = (l >= -a - 1.35) & (l <= -a + 0.5)
+        if not w.any(): continue
+        j = int(np.argmax(np.where(w, c, -9.0)))
+        if c[j] >= 0.95 * float(np.max(c)) and (best is None or c[j] > best[0]): best = (float(c[j]), float(l[j]), k)
+    return (best[1] * best[2], best[2]) if best and best[0] >= 1.25 * plain else None
+
+
 def keep_offset(rec_id, off, own=None, d=None):
     """"""
     if d and os.path.exists(os.path.join(d, 'source.full')): own = None
@@ -86,12 +115,19 @@ def offsets(song, fo, files, d):
     if not recs: return 'записів без зсуву немає'
     source(song, fo, files, d)
     mix = mixer_ref(song, fo, files, d)
-    T = at.feats(at.load(mix or os.path.join(d, 'source.wav'))); n_ok = 0
+    T = at.feats(at.load(mix or os.path.join(d, 'source.wav'))); n_ok = 0; paces = None
     for rec in recs:
         p = os.path.join(d, f'rec-{rec["id"]}.mp3')
         if not os.path.exists(p): at.rcl(['backend', 'copyid', 'grace:', rec['file_id'], p])
         off, n, of = offset(T, p)
         log(f'   {rec["kind"]} {rec["rec_date"]}: зсув {off if off is None else round(off, 2)} ({n} з {of} вікон)')
+        if off is None and paces is None and not mix:
+            try: paces = cubase_pace([r['map'] for r in at.d1(f"SELECT map FROM stage_maps WHERE song_id = {int(song['id'])}")])
+            except Exception: paces = []
+        z = stretched(T, at.feats(at.load(p)), paces) if off is None and paces else None
+        if z:
+            log(f'   {rec["kind"]} {rec["rec_date"]}: інший темп, як у Cubase: ×{z[1]:.5f}, зсув {z[0]:.2f}'); n_ok += 1
+            if APPLY: at.d1(f"UPDATE tg_audio SET delay_ms = {int(round(z[0] * 1000)) or 1}, rate = {z[1]} WHERE id = {int(rec['id'])} AND channel = 'drive'")
         if off is not None and APPLY: keep_offset(rec['id'], off, None if mix else song.get('keys'), d)
         n_ok += off is not None
     return None if n_ok else 'жоден запис не грали під ці треки'
