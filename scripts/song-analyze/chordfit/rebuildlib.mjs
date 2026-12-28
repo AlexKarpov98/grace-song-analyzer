@@ -99,6 +99,32 @@ function rebuildSong(M, meta, B, R, H = chordHints(M, meta, B)) {
   };
   return { ...res, better: isBetter(res) };
 }
+const gapsOf = (c) => c.slice(1).map((x, i) => x[0] - c[i][0]);
+const uneven = (c) => {
+  const g = gapsOf(c), m = g.reduce((a, x) => a + x, 0) / g.length;
+  return g.length ? Math.sqrt(g.reduce((a, x) => a + (x - m) ** 2, 0) / g.length) / m : 0;
+};
+function rebuildPlain(M, meta, B, R, H = chordHints(M, meta, B)) {
+  const mt = meta.timing.mt, track = (c2) => {
+    const m = { ...meta, timing: { ...meta.timing, mt: { ...mt, c: c2 } } };
+    return M.chordTrack(m, M.timingOf(m, B, "mt"), B, "mt");
+  };
+  const T = track(mt.c), a = judge(T, H.passes, R.units), sh = (x) => x.n ? x.ok / x.n : 0, moves = [];
+  const lit = (t, p) => new Set(t.filter((e) => e.sure && e.run === p.run && e.t >= p.t0 - 0.3 && e.t < p.t1).map((e) => e.tok)).size;
+  let c = mt.c;
+  H.passes.forEach((p, k) => {
+    if (p.words || !p.toks.length || !R.passes[k]?.length) return;
+    const got = assemble({ ...mt, c }, H, R, T, (i) => i !== k).c.filter((x) => x[0] >= p.t0 - 0.25 && x[0] < p.t1 - 0.05 && x[2] != null);
+    const next = [...c.filter((x) => x[0] < p.t0 - 0.25 || x[0] >= p.t1 - 0.05), ...got].sort((x, y) => x[0] - y[0]);
+    const t = track(next), was = sh(a[k]), now = sh(judge(t, H.passes, R.units)[k]), n0 = lit(T, p), n1 = lit(t, p);
+    const old = c.filter((x) => x[0] >= p.t0 - 0.25 && x[0] < p.t1 - 0.05), all = old.length >= p.toks.length;
+    if (gapsOf(got).some((g) => g < 1.5 * (R.beat || 0.5)) || all && uneven(got) > uneven(old) + 0.03 || uneven(got) > 0.45) return;
+    if (now < 0.8 || n1 < n0 || !(now >= was + 0.04 || now >= was - 5e-3 && n1 > n0)) return;
+    c = next;
+    moves.push([k, was, now, n0, n1]);
+  });
+  return { c, moves };
+}
 function overWords(evs, passes) {
   let n = 0, ok = 0;
   for (const p of passes) p.toks.forEach((_, j) => {
@@ -117,6 +143,7 @@ export {
   isBetter,
   judge,
   overWords,
+  rebuildPlain,
   rebuildSong,
   share,
   toksOf

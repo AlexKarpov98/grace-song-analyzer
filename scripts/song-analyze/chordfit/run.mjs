@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
-import { chordHints, judge, rebuildSong, share } from "./rebuildlib.mjs";
+import { chordHints, judge, rebuildPlain, rebuildSong, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
 import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
@@ -217,6 +217,18 @@ for (const id of ids) {
     if (B0.length !== B1.length || B0.some((s, i) => W(s) !== W(B1[i]) || K(s) !== K(B1[i]))) throw new Error("слова чи акорди тексту змінились — не пишу");
     const mute = new Set(M.timingOf(meta, B1, "mt").marks.filter((x) => x.si >= 0 && !M.sectionWords(B1[x.si]).length).map((x) => x.old));
     if (TIME && !sameButTime(m1.timing.mt, mt, mute)) throw new Error("змінилось би щось, крім часу акордів, — не пишу");
+    if (fs.existsSync(`${D}/btc.npz`) && !re?.better && (TIME || !mt.by)) {
+      const H = chordHints(M, meta, B1);
+      if (H.passes.some((p) => p.toks.length && !p.words)) try {
+        fs.writeFileSync(`${D}/rebuild-in.json`, JSON.stringify(H));
+        sh(PY, ["-I", `${HERE}/rebuild.py`, D], env);
+        const pl = rebuildPlain(M, meta, B1, JSON.parse(fs.readFileSync(`${D}/rebuild.json`, "utf8")), H);
+        mt.c = pl.c;
+        for (const [k, was, now, n0, n1] of pl.moves) say(`   без слів, зі звуку наново: ${B1[H.passes[k].si].name} — збіг ${Math.round(was * 100)}% → ${Math.round(now * 100)}%, акордів ${n0} → ${n1}`);
+      } catch (ex) {
+        say("   частини без слів:", String(ex.stderr || ex).trim().split("\n").pop());
+      }
+    }
     const s0 = litOf(m0, B0);
     let s1 = litOf(meta, B1);
     if (TIME && s1 < s0) {
