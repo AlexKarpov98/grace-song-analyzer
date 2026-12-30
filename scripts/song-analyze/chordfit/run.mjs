@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
-import { chordHints, chordsByOrder, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
+import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
 import { keepSure, lowTimes, oneClock, partsList, sameButTime, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
@@ -238,6 +238,11 @@ for (const id of ids) {
         sh(PY, ["-I", `${HERE}/rebuild.py`, D], env);
         const R = JSON.parse(fs.readFileSync(`${D}/rebuild.json`, "utf8")), pl = rebuildPlain(M, meta, B1, R, H);
         mt.c = pl.c;
+        if (TIME) {
+          const fl = fillLoops(B1, mt, H.passes, R.units);
+          mt.c = fl.c;
+          for (const [k, was, now, K2] of fl.moves) say(`   підсвітка застрягла — розкладено колами: ${B1[H.passes[k].si].name} — кіл ${K2}, збіг ${Math.round(was * 100)}% → ${Math.round(now * 100)}%`);
+        }
         if (TIME && fs.existsSync(`${D}/bassn.json`)) {
           const bn = JSON.parse(fs.readFileSync(`${D}/bassn.json`, "utf8")), sg = rebuildSung(M, meta, B1, R, bn.pc, bn.hop, H);
           mt.c = sg.c;

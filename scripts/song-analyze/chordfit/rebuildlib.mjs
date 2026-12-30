@@ -180,6 +180,63 @@ function rebuildSung(M, meta, B, R, frames, hop, H = chordHints(M, meta, B)) {
   });
   return { c, moves };
 }
+function fillLoops(B, mt, passes, units) {
+  let c = mt.c;
+  const moves = [], med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  passes.forEach((p, k) => {
+    const T = p.toks, N = T.length;
+    if (p.words || N < 2) return;
+    let n = 1;
+    while (n < N && !((N % n === 0 || N % n === 1 && N > 2 * n) && T.every((x, i) => N - i <= N % n || x === T[i % n]))) n++;
+    if (n > 8 || new Set(T.map(noteOf)).size < 2) return;
+    const cyc = T.slice(0, n), reps = Math.floor(N / n), tail = N % n, inP = (x) => x[0] >= p.t0 - 0.25 && x[0] < p.t1 - 0.05, W = [];
+    const all = c.filter((x) => x[1]);
+    for (let i = 0; i + n < all.length; i++) if (all.slice(i, i + n).every((x, j) => x[1] === cyc[j]) && all[i + n][1] === cyc[0]) W.push(all.slice(i, i + n + 1).map((x) => x[0] - all[i][0]));
+    if (W.length < 3) return;
+    const L = med(W.map((w) => w[n])), even = W.filter((w) => Math.abs(w[n] - L) <= 0.03 * L);
+    if (even.length < 3 || even.length < W.length / 2) return;
+    const off = cyc.map((_, j) => med(even.map((w) => w[j]))), step = Math.max(...off.map((x, j) => (off[j + 1] ?? L) - x));
+    const old = c.filter(inP), at = [p.t0, ...old.map((x) => x[0]), p.t1], gaps = at.slice(1).map((x, i) => x - at[i]), hole = Math.max(...gaps), h0 = at[gaps.indexOf(hole)];
+    if (hole < Math.max(1.8 * step, 6) || p.t1 - p.t0 < 1.5 * L) return;
+    const U = units.filter(([t, r, b]) => t >= p.t0 && t < p.t1 && (r >= 0 || b >= 0));
+    if (U.length < 16) return;
+    const hit = (ch, r, b) => !!ch && (r === rootOf(ch) || b === noteOf(ch));
+    const fit = (d, rot = 0, V2 = U) => {
+      let ok = 0;
+      for (const [t, r, b] of V2) {
+        const x = ((t + 0.03 - d) % L + L) % L;
+        let j = n - 1;
+        while (j && off[j] > x) j--;
+        if (hit(cyc[(j + rot) % n], r, b)) ok++;
+      }
+      return V2.length ? ok / V2.length : 0;
+    };
+    let best = [-1, 0];
+    for (let d = p.t0 - L / 2; d < p.t0 + L / 2; d += 0.05) {
+      const v = fit(d) - 4e-3 * Math.abs(d - p.t0);
+      if (v > best[0]) best = [v, d];
+    }
+    const lit = (V2) => V2.length ? V2.filter(([t, r, b]) => hit(old.findLast((x) => x[0] <= t + 0.03)?.[1], r, b)).length / V2.length : 0;
+    const now = fit(best[1]), was = lit(U), stuck = U.filter((x) => x[0] >= h0 && x[0] < h0 + hole), V = stuck.filter((x) => !lit([x]));
+    const other = Math.max(...cyc.map((_, r) => r ? fit(best[1], r) : 0));
+    if (now < 0.7 || now < was || now < other + 0.1 || V.length < 0.2 * stuck.length || fit(best[1], 0, V) < 0.75) return;
+    if (Math.abs(best[1] - p.t0) > Math.max(1.3, 0.12 * L)) return;
+    const near = old.flatMap((x) => off.map((o, j) => cyc[j] === x[1] ? x[0] - best[1] - o - Math.round((x[0] - best[1] - o) / L) * L : 9).filter((v) => Math.abs(v) <= 0.4));
+    if (near.length >= 3) best[1] += med(near);
+    const K = Math.max(1, Math.round((p.t1 - best[1]) / L)), rows = [], put = (t, i) => {
+      const x = +Math.max(t, p.t0).toFixed(2);
+      if (x < p.t1 - 0.05) rows.push([x, T[i], i]);
+    };
+    for (let q = 0; q < K; q++) {
+      const r = tail && q === K - 1 ? reps - 1 : q % reps;
+      off.forEach((o, j) => put(best[1] + q * L + o, r * n + j));
+    }
+    if (tail) put(Math.min(best[1] + K * L, p.t1 - 0.1), N - 1);
+    c = [...c.filter((x) => !inP(x)), ...rows].sort((a, b) => a[0] - b[0]);
+    moves.push([k, was, now, K]);
+  });
+  return { c, moves };
+}
 function overWords(evs, passes) {
   let n = 0, ok = 0;
   for (const p of passes) p.toks.forEach((_, j) => {
@@ -196,6 +253,7 @@ export {
   chordHints2 as chordHints,
   chordWords,
   chordsByOrder,
+  fillLoops,
   isBetter,
   judge,
   overWords,
