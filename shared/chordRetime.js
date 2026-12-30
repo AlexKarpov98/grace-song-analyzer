@@ -93,11 +93,15 @@ function unsqueeze(rec) {
   }
   return bad.size ? c.filter((x) => !bad.has(x)) : c;
 }
+const ownFirst = (c, x, t0) => {
+  const n = c[c.indexOf(x) + 1];
+  return !!n && n[2] === 0 && String(n[1]).trim() === String(x[1]).trim() && n[0] < t0 + 0.7;
+};
 function retimeChords(M, meta, B, key) {
   const own = meta?.timing?.[key], rec = own && { ...own, c: unsqueeze(own) };
   if (!Array.isArray(own?.c) || !rec.c.length || !M.timingOf(meta, B, key)) return null;
   const P = chordHints(M, meta, B, key).passes;
-  const early = (p, x) => !!p && x[2] === 0 && x[0] >= p.t0 - 0.7 && x[0] < p.t0 - 0.3 && same(p.toks[0] ?? "", x[1]);
+  const early = (p, x) => !!p && x[2] === 0 && x[0] >= p.t0 - 0.7 && x[0] < p.t0 - 0.3 && same(p.toks[0] ?? "", x[1]) && !ownFirst(rec.c, x, p.t0);
   const tail = (p, x) => {
     const j = x[2], b = rec.c[rec.c.indexOf(x) - 1];
     return !!p && Number.isInteger(j) && j > 0 && x[0] >= p.t1 - 0.3 && x[0] < p.t1 && same(p.toks[j] ?? "", x[1]) && b?.[2] === j - 1 && b[0] >= p.t0 - 0.3;
@@ -210,6 +214,7 @@ export {
   chordHints,
   chordWords,
   confirmed,
+  ownFirst,
   retimeChords,
   timesFromSound,
   toksOf,
