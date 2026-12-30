@@ -62,7 +62,8 @@ function snapToBass(c, frames, hop, guessed = []) {
       good.push(t);
       return;
     }
-    if (Math.abs(d) > 0.45 && !isSlash(x[1]) && !guessed.some((g) => Math.abs(g - t) < 0.06)) return;
+    const late = d < 0 && d >= -1 && share(at0, t, p) >= 0.9 && at0 - (out[i - 1]?.[0] ?? -9) >= 0.6;
+    if (Math.abs(d) > 0.45 && !late && !isSlash(x[1]) && !guessed.some((g) => Math.abs(g - t) < 0.06)) return;
     if (d > 0 ? share(t, at0, p) > 0.25 : share(at0, t, p) < 0.6) return;
     if (share(at0, Math.min(at0 + 0.8, start[i + 1] ?? 1e9), p) < 0.6) return;
     out[i][0] = Math.round(at0 * 100) / 100;
