@@ -49,7 +49,7 @@ if (segs?.length) {
 }
 const chordWord = (sec) => {
   const res = [], words = [];
-  (sec.lines || []).forEach((segs2, line) => {
+  (sec?.lines || []).forEach((segs2, line) => {
     let cur = null;
     for (const g of segs2) {
       const parts = g.text.match(/\S+\s*|\s+/g) || [];
@@ -88,6 +88,10 @@ const passes = (tm, r) => {
   if (r.t1 != null && st.length === 1 && reps > 1) st = Array.from({ length: reps }, (_, i) => r.t0 + (r.t1 - r.t0) * i / reps);
   return st;
 };
+const prevTail = (tm, k, x) => {
+  const p = tm.runs[k - 1], r = tm.runs[k];
+  return !!p && !p.gone && x[0] < r.t0 && x[2] > 0 && toksOf(B[p.si])[x[2]] === x[1] && toksOf(B[r.si])[x[2]] !== x[1];
+};
 const audioBetween = (a, b) => (segs || []).filter((s) => s[0] > a && s[0] < b);
 {
   const { tm } = ctx();
@@ -97,7 +101,7 @@ const audioBetween = (a, b) => (segs || []).filter((s) => s[0] > a && s[0] < b);
     if (!toks0.length || r.gone) continue;
     const cyc = wordless(B[r.si]);
     const nx = tm.runs[k + 1] && toksOf(B[tm.runs[k + 1].si]);
-    const ev = mt.c.filter((x) => x[0] >= r.t0 - 0.25 && (r.t1 == null || x[0] < r.t1 - 0.25));
+    const ev = mt.c.filter((x) => x[0] >= r.t0 - 0.25 && (r.t1 == null || x[0] < r.t1 - 0.25) && !prevTail(tm, k, x));
     const okIdx = (x) => Number.isInteger(x[2]) && x[2] < toks0.length && sameRoot(toks0[x[2]], x[1]) && (toks0[x[2]] === x[1] || root(toks0[x[2]]) === root(x[1]));
     const st = passes(tm, r);
     for (let p = 0; p < st.length; p++) {
@@ -169,7 +173,8 @@ const audioBetween = (a, b) => (segs || []).filter((s) => s[0] > a && s[0] < b);
     if (!toks.length) continue;
     const st = passes(tm, r);
     for (let p = 0; p < st.length; p++) {
-      const e = T2.filter((e2) => e2.run === k && e2.tok >= 0 && e2.t >= st[p] - 0.25 && (p + 1 >= st.length || e2.t < st[p + 1] - 0.25));
+      const tail = new Set(mt.c.filter((x) => prevTail(tm, k, x)).map((x) => x[0]));
+      const e = T2.filter((e2) => e2.run === k && e2.tok >= 0 && !tail.has(e2.t) && e2.t >= st[p] - 0.25 && (p + 1 >= st.length || e2.t < st[p + 1] - 0.25));
       let mx = -1, prev = null;
       let seen = [];
       for (const x of e) {
@@ -234,7 +239,7 @@ if (!TIME) {
       if (!q || q.w < 0) continue;
       for (const w of W.filter((w2) => w2.run === k && w2.exact !== false && w2.w === q.w)) {
         const t = +(w.t + (w.dur || 0) * q.frac).toFixed(2);
-        if (have.some((e) => e.tok === j && Math.abs(e.t - t) < 2.5)) continue;
+        if (have.some((e) => e.tok === j && Math.abs(e.t - t) < 2.5) || mt.c.some((x) => x[2] === j && x[1] === toks[j] && Math.abs(x[0] - t) < 0.8)) continue;
         const prev = have.filter((e) => e.t < t).at(-1), next = have.find((e) => e.t > t);
         if (prev && prev.tok < j && (!next || next.tok > j || next.tok === 0) && (!next || next.t - t > 0.8) && t - prev.t > 0.8 && !add.some((a) => Math.abs(a[0] - t) < 0.8)) add.push([t, toks[j], j, name(r.si)]);
       }

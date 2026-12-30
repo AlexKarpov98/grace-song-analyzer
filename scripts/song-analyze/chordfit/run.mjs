@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
-import { chordHints, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
+import { chordHints, chordsByOrder, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
 import { keepSure, lowTimes, oneClock, partsList, sameButTime, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
@@ -103,6 +103,13 @@ for (const id of ids) {
         m1.timing.mt = withPasses(m1.timing.mt, add);
         np += add.length;
         for (const a of add) say(`   співають, а в розмітці немає: ${B[a.si].name} о ${a.t} с`);
+      }
+    }
+    if (TIME) {
+      const o = chordsByOrder(M, m1, M.parseSong(b0));
+      if (o.n) {
+        m1.timing.mt.c = o.c;
+        say(`   частина за порядком пісні: акорди з її тексту — ${o.n}`);
       }
     }
     const first = TIME ? firstToMark(m1.timing.mt.c, m1.timing.mt.m, m0.timing.mt.hc) : { t: [], ask: [] };

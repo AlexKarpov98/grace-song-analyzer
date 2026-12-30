@@ -10,6 +10,20 @@ const rootOf = (ch) => pc(ch), bassOf = (ch) => {
   const m = /\/([A-H][#b]?)/.exec(ch || "");
   return m ? pc(m[1]) : pc(ch);
 };
+function chordsByOrder(M, meta, B, key = "mt") {
+  const toks = (si) => (B[si]?.lines || []).flatMap((l) => l.filter((g) => g.chord).map((g) => g.chord)), c = meta.timing[key].c.map((x) => [...x]);
+  let n = 0;
+  for (const r of M.timingOf(meta, B, key)?.runs || []) {
+    if (r.was == null || r.gone) continue;
+    const was = toks(r.was), now = toks(r.si);
+    if (was.length !== now.length) continue;
+    for (const x of c) if (x[0] >= r.t0 - 0.05 && (r.t1 == null || x[0] < r.t1 - 0.05) && Number.isInteger(x[2]) && was[x[2]] === x[1] && now[x[2]] !== x[1]) {
+      x[1] = now[x[2]];
+      n++;
+    }
+  }
+  return { c, n };
+}
 function judge(evs, passes, units) {
   const lit = evs.filter((e) => e.tok >= 0).sort((a, b) => a.t - b.t), res = passes.map(() => ({ n: 0, ok: 0 }));
   passes.forEach((p, k) => {
@@ -181,6 +195,7 @@ export {
   assemble,
   chordHints2 as chordHints,
   chordWords,
+  chordsByOrder,
   isBetter,
   judge,
   overWords,
