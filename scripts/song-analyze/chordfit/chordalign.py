@@ -9,6 +9,8 @@ PC = {'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'Fb': 4, 'E#':
 NAMEX = re.compile(r'click|клік|guide|cue|count|metronome', re.I)
 SKIPX = re.compile(r'\bauto\b|\bai\b|instrumental|playback|full ?mix|\bmix\b|vocal|вокал|bgv|choir|lead|vox|talkback|fx\b', re.I)
 
+PART = re.compile(r'playback\s*\((?=\s*(?:bass|бас|other|piano|keys|guitar|synth|strings|drums?)\b)', re.I)
+
 
 def parse(ch):
     """"""
@@ -35,7 +37,7 @@ if not need:
 else:
     tr = []
     for fid, dl, name in rows:
-        if SKIPX.search(name): continue
+        if SKIPX.search(PART.sub('(', name)): continue
         p = f'{D}/st/{fid}.mp3'
         loc = os.path.join(os.environ.get('CHORDFIT_TRACKS', ''), os.path.basename(name.strip())) if os.environ.get('CHORDFIT_TRACKS') else ''
         if loc and os.path.exists(loc): p = loc
@@ -55,7 +57,7 @@ else:
     for name, y in tr:
         y = np.pad(y, (0, n - len(y)))
         if np.sqrt(np.mean(y ** 2)) < 1e-4: roles.append([name, 'тиша']); continue
-        if SKIPX.search(name): roles.append([name, 'пропуск']); continue
+        if SKIPX.search(PART.sub('(', name)): roles.append([name, 'пропуск']); continue
         S = np.abs(librosa.stft(y[::2], n_fft=2048, hop_length=2048))
         e = S.sum(0); S = S[:, e > 0.1 * e.max()]
         if S.shape[1] < 10: roles.append([name, 'тиша']); continue

@@ -1,4 +1,5 @@
 import { chordHints } from "../../../shared/chordRetime.js";
+import { bassNotes, bassOf as noteOf } from "./soundfit.mjs";
 import { toksOf, chordWords, chordHints as chordHints2 } from "../../../shared/chordRetime.js";
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11, H: 11 };
 const pc = (x) => {
@@ -125,6 +126,46 @@ function rebuildPlain(M, meta, B, R, H = chordHints(M, meta, B)) {
   });
   return { c, moves };
 }
+function rebuildSung(M, meta, B, R, frames, hop, H = chordHints(M, meta, B)) {
+  const notes = bassNotes(frames, hop).filter((n) => n[1] - n[0] >= 0.25), moves = [], c = meta.timing.mt.c.map((x) => [...x]);
+  if (notes.length < 8) return { c, moves };
+  const on = (t, p, d = 0.25) => notes.filter((n) => n[2] === p && Math.abs(n[0] - t) <= d).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+  const all = H.passes.flatMap((p, k) => (R.passes[k] || []).map(([t, j]) => [t, noteOf(p.toks[j])]));
+  let sh = 0, top = -1;
+  for (let s = 0; s < 12; s++) {
+    const n = all.filter(([t, p]) => p != null && on(t, (p + s) % 12)).length;
+    if (n > top) {
+      top = n;
+      sh = s;
+    }
+  }
+  H.passes.forEach((p, k) => {
+    const n = p.toks.length, r = R.passes[k] || [];
+    if (!p.words || n < 3 || r.length !== n || r.some((x, i) => x[1] !== i)) return;
+    const mine = c.map((x, i) => i).filter((i) => c[i][0] >= p.t0 - 0.7 && c[i][0] < p.t1 - 0.05);
+    while (mine.length && c[mine[0]][0] < p.t0 && c[mine[0]][2] !== 0) mine.shift();
+    if (mine.length === n + 1 && c[mine[n]][2] === 0) mine.pop();
+    if (mine.length !== n || mine.some((i, j) => c[i][2] !== j || c[i][1] !== p.toks[j])) return;
+    const note = p.toks.map((x) => (noteOf(x) + sh) % 12), held = note.map((x, j) => j > 0 && note[j - 1] === x), old = mine.map((i) => c[i][0]);
+    const now = r.map(([t], j) => {
+      if (Math.abs(t - old[j]) <= 0.25 || !held[j] && on(old[j], note[j])) return old[j];
+      const a = held[j] ? null : on(t, note[j], 0.6);
+      return +Math.max(a && Math.abs(a[0] - t) > 0.15 ? a[0] : t, p.t0 - (p.p ? 0.2 : 0.65)).toFixed(2);
+    });
+    const hits = (ts) => ts.filter((t, j) => !held[j] && on(t, note[j])).length, own = held.filter((x) => !x).length, h0 = hits(old), h1 = hits(now);
+    if (h1 <= h0 || (h1 < own || meta.ok) && (h1 < h0 + 2 || h1 < 0.8 * own)) return;
+    if (now.some((t, j) => t !== old[j] && !(held[j] ? notes.some((q) => q[2] === note[j] && q[0] <= t + 0.1 && q[1] > t + 0.1) : on(t, note[j])))) return;
+    const lo = c[mine[0] - 1]?.[0] ?? -1, hi = c[mine.at(-1) + 1]?.[0] ?? Infinity;
+    if (now.some((t, j) => t - (j ? now[j - 1] : lo) < 0.3) || hi - now.at(-1) < 0.3 || now.at(-1) >= p.t1 - 0.05) return;
+    mine.forEach((i, j) => {
+      if (now[j] !== old[j]) {
+        moves.push([k, p.toks[j], old[j], now[j]]);
+        c[i][0] = now[j];
+      }
+    });
+  });
+  return { c, moves };
+}
 function overWords(evs, passes) {
   let n = 0, ok = 0;
   for (const p of passes) p.toks.forEach((_, j) => {
@@ -145,6 +186,7 @@ export {
   overWords,
   rebuildPlain,
   rebuildSong,
+  rebuildSung,
   share,
   toksOf
 };

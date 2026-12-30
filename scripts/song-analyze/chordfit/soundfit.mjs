@@ -157,17 +157,41 @@ function firstToMark(c, marks, hc = []) {
   });
   return { c: out, t, ask };
 }
-function sameButTime(was, now, wordless = /* @__PURE__ */ new Set()) {
-  const J = JSON.stringify, id = (x) => `${x[1]}|${x[2] ?? ""}`, left = /* @__PURE__ */ new Map();
+function firstInPart(c, marks) {
+  const out = c.map((x) => [...x]), moves = [];
+  for (const [b, si] of marks) {
+    const i = out.findIndex((x2) => x2[0] >= b - 0.3) - 1, x = out[i];
+    if (si < 0 || !x || x[2] !== 0 || out[i + 1][2] !== 1 || x[0] >= b - 0.68 || x[0] < b - 1.2) continue;
+    moves.push([x[1], x[0], +(b - 0.65).toFixed(2)]);
+    x[0] = moves.at(-1)[2];
+  }
+  return { c: out, moves };
+}
+function notJustTime(was, now, wordless = /* @__PURE__ */ new Set()) {
+  const J = JSON.stringify, id = (x) => `${x[1]}|${x[2] ?? ""}`, left = /* @__PURE__ */ new Map(), at = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   for (const x of was.c || []) left.set(x[1], (left.get(x[1]) || 0) + 1);
   const marks = new Set((was.c || []).filter((x) => Number.isInteger(x[2])).map(id));
-  const m = (was.m || []).length === (now.m || []).length && was.m.every((x, i) => x[1] === now.m[i][1] && (x[0] === now.m[i][0] || wordless.has(x[1]) && now.m[i][0] < x[0] && now.m[i][0] > (now.m[i - 1]?.[0] ?? -1)));
-  return m && J(was.ln || []) === J(now.ln || []) && (now.c || []).every((x) => {
+  if ((was.m || []).length !== (now.m || []).length) return `міток частин було ${(was.m || []).length}, стало б ${(now.m || []).length}`;
+  const k = was.m.findIndex((x, i) => !(x[1] === now.m[i][1] && (x[0] === now.m[i][0] || wordless.has(x[1]) && now.m[i][0] < x[0] && now.m[i][0] > (now.m[i - 1]?.[0] ?? -1))));
+  if (k >= 0) return `мітка частини ${at(was.m[k][0])} стала б ${at(now.m[k][0])}`;
+  if (J(was.ln || []) !== J(now.ln || [])) return "змінились би мітки рядків";
+  const span = (t) => {
+    let k2 = -1;
+    (now.m || []).forEach((x, i) => {
+      if (x[0] <= t + 1e-6) k2 = i;
+    });
+    return k2;
+  };
+  const had = new Set((was.c || []).filter((x) => Number.isInteger(x[2])).map((x) => span(x[0])));
+  const bad = (now.c || []).find((x) => {
+    if (Number.isInteger(x[2]) && !had.has(span(x[0]))) return false;
     const n = left.get(x[1]) || 0;
     left.set(x[1], n - 1);
-    return n > 0 && (!Number.isInteger(x[2]) || marks.has(id(x)) || (was.c || []).some((y) => y[1] === x[1] && !Number.isInteger(y[2])));
+    return !(n > 0 && (!Number.isInteger(x[2]) || marks.has(id(x)) || (was.c || []).some((y) => y[1] === x[1] && !Number.isInteger(y[2]))));
   });
+  return bad ? `акорд ${bad[1]} о ${at(bad[0])} — новий або на іншому знаку` : "";
 }
+const sameButTime = (was, now, wordless = /* @__PURE__ */ new Set()) => !notJustTime(was, now, wordless);
 function oneClock(tracks) {
   const dur = (x) => Number(x[3]) || 0, near = (a, b) => Math.abs(dur(a) - dur(b)) <= 1;
   const known = tracks.filter(dur), size = (x) => known.filter((y) => near(x, y) && y[1] === x[1]).length;
@@ -297,6 +321,7 @@ function partsList(rec, map, prints) {
 export {
   bassNotes,
   bassOf,
+  firstInPart,
   firstToMark,
   fitLow,
   isSlash,
@@ -305,6 +330,7 @@ export {
   lowHeard,
   lowShift,
   lowTimes,
+  notJustTime,
   oneClock,
   partsList,
   sameButTime,

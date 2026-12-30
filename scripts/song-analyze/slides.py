@@ -10,6 +10,16 @@ MID = 0.12
 def log(t): print(time.strftime('%H:%M:%S ') + t, flush=True)
 
 
+rowtext = lambda x: ' '.join(x) if isinstance(x, list) else str(x)
+
+
+def hum(x):
+    """"""
+    s = re.sub(r'[\W\d_]', '', rowtext(x).lower())
+    return len(s) >= 3 and len(set(s)) == 1 and s[0] in 'оауеиіoaeiu'
+
+
+sung = lambda x: '' if hum(x) else rowtext(x)
 norm = lambda n: re.sub(r'\s*[×xх]\s*\d+\s*$', '', str(n)).strip().lower()
 
 
@@ -46,6 +56,38 @@ def unfold(m, names, SL, order, ln=()):
     return out if p == len(want) else m
 
 
+def missing(m, names, SL, order):
+    """"""
+    want = expected(order, names, SL)
+    if not want: return None
+    same = lambda a, b: a == b or SL[a] == SL[b]
+    have = [(k, si) for k, (_, si) in enumerate(m) if 0 <= si < len(SL) and SL[si]]
+    out, p, last = {}, 0, None
+    for w in want:
+        if p < len(have) and same(w, have[p][1]): last = have[p][0]; p += 1
+        elif last is not None: out.setdefault(last, []).append(w)
+        else: return None
+    return out if out and p == len(have) else None
+
+
+def fill(m, plan, SL, align, dur, off=0.0):
+    """"""
+    text = lambda si: [sung(x) for x in SL[si]]
+    add = []
+    for k, extra in plan.items():
+        if k + 1 >= len(m): continue
+        lo, hi = m[k][0], m[k + 1][0]
+        rows = text(m[k][1]) + [x for si in extra for x in text(si)]
+        z = align(rows, max(0.0, lo - 1.5 - off), min(dur, hi + 0.5 - off)) if hi - lo > 1.5 else []
+        n, prev = len(text(m[k][1])), lo
+        for si in extra:
+            r = z[n] if n < len(z) else None
+            t = r['t'] + off - LEAD if r else lo + (hi - lo) * n / len(rows)
+            prev = round(min(max(t, prev + 0.3), hi - 0.3), 2)
+            add.append([prev, si]); n += len(text(si))
+    return sorted([list(x) for x in m] + add, key=lambda x: x[0])
+
+
 def why_not(m, names, SL, order):
     """"""
     have = [si for _, si in m if 0 <= si < len(SL) and SL[si]]
@@ -70,16 +112,25 @@ def fit(m, SL, align, dur, off=0.0):
         si = m[k][1]
         if not (0 <= si < len(SL)) or not SL[si]: continue
         q = next((q for q in range(k + 1, len(m)) if m[q][1] < 0 or (m[q][1] < len(SL) and SL[m[q][1]])), len(m) - 1)
-        lo, hi = max(0.0, m[k][0] - 1.5 - off), min(dur, m[q][0] + 0.5 - off, m[k + 1][0] + TAIL - off)
-        r = align([' '.join(x) if isinstance(x, list) else x for x in SL[si]], lo, hi) if hi - lo > 1.5 else [None] * len(SL[si])
+        lo, hi = max(0.0, m[k][0] - (0.0 if hum(SL[si][0]) else 1.5) - off), min(dur, m[q][0] + 0.5 - off, m[k + 1][0] + TAIL - off)
+        r = align([sung(x) for x in SL[si]], lo, hi) if hi - lo > 1.5 else [None] * len(SL[si])
         for li, x in enumerate(r):
-            out.append({'k': k, 'si': si, 'li': li, 't': x['t'] + off if x else None, 'p': x['p'] if x else 0.0, 'w': [[w[0] + off, w[1] + off] for w in x['w']] if x else []})
-    return seam(out, m, SL, align, dur, off)
+            out.append({'k': k, 'si': si, 'li': li, 'hum': hum(SL[si][li]), 'nw': sum(1 for w in rowtext(SL[si][li]).split() if re.search(r'\w', w)), 't': x['t'] + off if x else None, 'p': x['p'] if x else 0.0, 'w': [[w[0] + off, w[1] + off] for w in x['w']] if x else []})
+    return seam(tight(out), m, SL, align, dur, off)
+
+
+def tight(rows):
+    """"""
+    for r in rows:
+        w = r['w']
+        if len(w) > 1 and w[1][0] - w[0][1] > 2.0:
+            w[0] = [round(w[1][0] - 0.2, 2), round(w[1][0] - 0.05, 2)]; r['t'] = w[0][0]
+    return rows
 
 
 def seam(rows, m, SL, align, dur, off=0.0):
     """"""
-    text = lambda si: [' '.join(x) if isinstance(x, list) else x for x in SL[si]]
+    text = lambda si: [sung(x) for x in SL[si]]
     by = {}
     for r in rows: by.setdefault(r['k'], []).append(r)
     for k in sorted(by):
@@ -102,6 +153,7 @@ def settle(rows, m):
         if r['t'] is not None and r['p'] > best.get((r['si'], r['li']), {'p': 0})['p']: best[(r['si'], r['li'])] = r
     ok = 0
     for r in rows:
+        if r.get('hum'): continue
         b = best.get((r['si'], r['li']))
         if r['p'] >= SURE: ok += 1; continue
         if not b or b is r or b['p'] < SURE / 4: continue
@@ -110,11 +162,32 @@ def settle(rows, m):
         if m[r['k']][0] + at >= nxt - 0.3: continue
         if r['t'] is not None and abs(r['t'] - m[r['k']][0] - at) <= 0.6: ok += 1
         r['t'] = b['t'] + d; r['w'] = [[a + d, e + d] for a, e in b['w']]
-    return ok / max(1, len(rows))
+    return ok / max(1, sum(1 for r in rows if not r.get('hum')))
+
+
+def even(rows, m):
+    """"""
+    by = {}
+    for r in rows: by.setdefault(r['k'], []).append(r)
+    for k, rs in by.items():
+        S, E = m[k][0], (m[k + 1][0] if k + 1 < len(m) else None)
+        i = 0
+        while i < len(rs):
+            if not rs[i].get('hum'): i += 1; continue
+            j = i
+            while j < len(rs) and rs[j].get('hum'): j += 1
+            a = next((x for x in reversed(rs[:i]) if x['t'] is not None), None)
+            A = None if a is None else (a['w'][-1][1] if a['w'] else a['t'])
+            B = next((x['t'] for x in rs[j:] if x['t'] is not None), E)
+            if B is not None and B > (S + LEAD if A is None else A) + 0.5 * (j - i):
+                for n in range(j - i):
+                    rs[i + n].update(w=[], p=0.0, t=round(S + LEAD + (B - S - LEAD) * n / (j - i), 2) if A is None else round(A + (B - A) * (n + 1) / (j - i + 1), 2))
+            i = j
+    return rows
 
 
 def middle(rows):
-    p = sorted(r['p'] for r in rows)
+    p = sorted(r['p'] for r in rows if not r.get('hum'))
     return p[len(p) // 2] if p else 0.0
 
 
@@ -129,7 +202,7 @@ def lines(rows, m):
             if r['t'] < a - 0.15: m[r['k']][0] = round(t, 2)
             elif r['t'] - a <= 2.5: t = a
         w0 = sum(cnt.get((r['si'], j), 0) for j in range(r['li']))
-        n = cnt[(r['si'], r['li'])] = max(len(r['w']), cnt.get((r['si'], r['li']), 0))
+        n = cnt[(r['si'], r['li'])] = max(len(r['w']), cnt.get((r['si'], r['li']), 0), r.get('nw', 0) if r.get('hum') else 0)
         ln.append([round(t, 2), r['si'], r['li']])
         if r['w']: l.append([round(r['t'], 2), r['si'], w0, round(r['w'][-1][1] - r['t'], 2), w0 + n])
         for i, (a, e) in enumerate(r['w']): wa.append([round(a, 2), r['si'], w0 + i, round(max(0.1, e - a), 2)])
@@ -154,7 +227,8 @@ def main(sid):
     if not body.strip(): return 'немає тексту пісні'
     SL, names = sv.song_lines(body), [x[0] for x in mt.get('s') or []]
     if len(names) == len(SL): mt = {**mt, 'm': unfold(mt.get('m') or [], names, SL, meta.get('order'), mt.get('ln') or []), 'm0': mt.get('m') or []}
-    bad = why_not(mt.get('m') or [], names, SL, meta.get('order'))
+    plan = missing(mt.get('m') or [], names, SL, meta.get('order')) if len(names) == len(SL) else None
+    bad = why_not(mt.get('m') or [], names, SL, None if plan else meta.get('order'))
     if bad: return bad
     d = os.path.join(at.WORK, f'svc-{sid}'); os.makedirs(d, exist_ok=True)
     fo = at.folder_of(song)
@@ -164,7 +238,25 @@ def main(sid):
     if not recs: return 'записів служінь і репетицій немає'
     dur = sv.source(song, fo, files, d); T = at.feats(at.load(os.path.join(d, 'source.wav')))
     dl = [int(r['delay_ms']) / 1000 for r in at.d1(f"SELECT DISTINCT delay_ms FROM tg_audio WHERE song_id = {sid} AND channel = '-drive' AND delay_ms <> 0")]
-    said = 'запис не під ці треки'
+    said, draft = 'запис не під ці треки', None
+
+    def write(m, ln, l, wa, share, rows, fl):
+        now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
+        new = {'m': m, 's': mt['s'], 'ln': ln, 'l': l, 'wa': wa, 'lines': 'service', 'at': now, 'parts': mt.get('parts') or 'service'}
+        for k, t in tm.items():
+            if k != 'mt' and (not re.fullmatch(r'tg\d+', k) or [v[1] for v in t.get('m') or []] != [v[1] for v in mt['m0']]): continue
+            ds = sorted(a[0] - b[0] for a, b in zip(t['m'], mt['m0'])); sh = ds[len(ds) // 2]
+            if ds[-1] - ds[0] > 1: continue
+            mv = lambda v: [[round(max(0.0, y[0] + sh), 2), *y[1:]] for y in v]
+            tm[k] = {**t, **new, 's': t['s'], **{f: mv(new[f]) for f in ('m', 'ln', 'l', 'wa')}}
+        want = sum(1 for r in rows if not r.get('hum'))
+        issues = [f'Рядків на екрані менше секунди: {fl} — послухайте {", ".join(short(ln)[:6])}'] if fl else []
+        meta['az'] = {'st': 'check' if fl else 'good', **({'issues': issues} if fl else {}), 'found': round(share * want), 'want': want, 'at': now[:10], 'when': now, 'last': {'when': now, 'ok': True}}
+        q = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).replace("'", "''")
+        at.d1(f"UPDATE resources SET meta = '{q}' WHERE id = {sid}")
+        if fl: log(f'   записано з позначкою «перевірити»: {issues[0]}')
+        return ''
+
     for rec in recs:
         p = os.path.join(d, f'rec-{rec["id"]}.mp3')
         if not os.path.exists(p): at.rcl(['backend', 'copyid', 'grace:', rec['file_id'], p])
@@ -178,28 +270,25 @@ def main(sid):
         tries, m1 = [], {}
         for x in dict.fromkeys([0.0, *dl]):
             m1[x] = [list(v) for v in mt['m']]
+            if plan: m1[x] = fill(m1[x], plan, SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
             rows = fit(m1[x], SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
             mid = middle(rows)
-            tries.append((mid, settle(rows, m1[x]), x, rows))
+            tries.append((mid, settle(rows, m1[x]), x, even(rows, m1[x])))
         mid, share, x, rows = max(tries, key=lambda v: v[0])
         m, ln, l, wa = lines(rows, m1[x]); fl = late(rows, ln)
         log(f'   почуто {share:.0%} рядків з {len(rows)}, збіг {mid:.2f}{f", годинник {x:+.2f} с" if x else ""}{f", надто коротких {fl}" if fl else ""}')
         if share < NEED: said = f'у записі почуто лише {share:.0%} рядків (потрібно {NEED:.0%})'; continue
         if mid < MID: said = 'спів на записі не збігається зі структурою пісні — перевірте порядок частин'; continue
-        if fl: said = f'{fl} рядків на екрані менше секунди'; continue
-        now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
-        new = {'m': m, 's': mt['s'], 'ln': ln, 'l': l, 'wa': wa, 'lines': 'service', 'at': now, 'parts': mt.get('parts') or 'service'}
-        for k, t in tm.items():
-            if k != 'mt' and (not re.fullmatch(r'tg\d+', k) or [v[1] for v in t.get('m') or []] != [v[1] for v in mt['m0']]): continue
-            ds = sorted(a[0] - b[0] for a, b in zip(t['m'], mt['m0'])); sh = ds[len(ds) // 2]
-            if ds[-1] - ds[0] > 1: continue
-            mv = lambda v: [[round(max(0.0, y[0] + sh), 2), *y[1:]] for y in v]
-            tm[k] = {**t, **new, 's': t['s'], **{f: mv(new[f]) for f in ('m', 'ln', 'l', 'wa')}}
-        meta['az'] = {'st': 'good', 'found': round(share * len(rows)), 'want': len(rows), 'at': now[:10], 'when': now, 'last': {'when': now, 'ok': True}}
-        q = json.dumps(meta, ensure_ascii=False, separators=(',', ':')).replace("'", "''")
-        at.d1(f"UPDATE resources SET meta = '{q}' WHERE id = {sid}")
-        return ''
-    return said
+        if fl:
+            if not draft or fl < draft[-1]: draft = (m, ln, l, wa, share, rows, fl)
+            said = f'{fl} рядків на екрані менше секунди'; continue
+        return write(m, ln, l, wa, share, rows, 0)
+    return write(*draft) if draft else said
+
+
+def short(ln):
+    """"""
+    return [f'{int(b[0] // 60)}:{int(b[0] % 60):02d}' for a, b in zip(ln, ln[1:]) if b[0] - a[0] < 0.7]
 
 
 if __name__ == '__main__':

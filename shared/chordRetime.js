@@ -120,21 +120,26 @@ function retimeChords(M, meta, B, key) {
   const guess = [];
   const gaps = rec.c.slice(1).map((x, i) => x[0] - rec.c[i][0]).filter((d) => d > 0.3), step = gaps.length >= 6 ? median(gaps) : 0;
   let found = false;
-  for (const p of P) {
+  const parts = P.map(() => ({ old: [], rows: null }));
+  for (const [pi, p] of P.entries()) {
     const O = mine(p);
+    parts[pi].old = O;
     if (!p.toks.length || fits(p, O)) continue;
     if (!O.some((x) => x[1])) {
       const n = p.toks.length, len = p.t1 - p.t0;
       if (!step || p.words || O.length || len < step * n * 0.5) continue;
       const loops2 = Math.max(1, Math.round(len / (step * n))), k = loops2 * n, i0 = rec.c.findIndex((x) => x[1] && x[0] >= p.t1 - 0.7);
       const nx = i0 < 0 ? [] : rec.c.slice(i0, i0 + 7).map((x, i) => x[0] - step * i), end = nx.length && Math.abs(median(nx) - p.t1) < step ? median(nx) : p.t1;
-      const back = !p.last || P[P.indexOf(p) + 1] ? end - step * k : p.t0, at0 = Math.abs(back - p.t0) <= step ? Math.max(back, p.t0 - 0.29) : p.t0;
+      const back = !p.last || P[P.indexOf(p) + 1] ? end - step * k : p.t0, at0 = Math.max(0, Math.abs(back - p.t0) <= step ? Math.max(back, p.t0 - 0.29) : p.t0);
       const d = Math.min(step, (p.t1 - at0) / k);
+      const rows2 = [];
       for (let i = 0; i < k; i++) {
         const t2 = r2(at0 + d * i);
-        c.push([t2, p.toks[i % n], i % n]);
+        rows2.push([t2, p.toks[i % n], i % n]);
         guess.push(t2);
       }
+      c.push(...rows2);
+      parts[pi].rows = rows2;
       found = true;
       continue;
     }
@@ -176,12 +181,14 @@ function retimeChords(M, meta, B, key) {
       }
     }
     O.forEach((x) => used.add(x));
-    c.push(...O.filter((x) => !x[1]), ...N.map((ch, j) => [r2(t[j]), ch, T[j]]).filter((_, j) => known(j)));
+    const rows = [...O.filter((x) => !x[1]), ...N.map((ch, j) => [r2(t[j]), ch, T[j]]).filter((_, j) => known(j))];
+    c.push(...rows);
+    parts[pi].rows = rows;
   }
-  if (!used.size && !found) return { c: rec.c, t: [], changed: rec.c !== own.c };
+  if (!used.size && !found) return { c: rec.c, t: [], changed: rec.c !== own.c, passes: P, parts };
   const all = [...rec.c.filter((x) => !used.has(x)), ...c].sort((a, b) => a[0] - b[0]);
   const next = all.filter((x, i) => i === all.length - 1 || all[i + 1][0] - x[0] >= 0.05);
-  return { c: next, t: guess.map(r2).sort((a, b) => a - b), changed: JSON.stringify(next) !== JSON.stringify(own.c) };
+  return { c: next, t: guess.map(r2).sort((a, b) => a - b), changed: JSON.stringify(next) !== JSON.stringify(own.c), passes: P, parts };
 }
 function timesFromSound(c, passes, found, guessed) {
   const out = c.map((x) => [...x]);

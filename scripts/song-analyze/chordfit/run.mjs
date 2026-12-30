@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
-import { chordHints, judge, rebuildPlain, rebuildSong, share } from "./rebuildlib.mjs";
+import { chordHints, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
-import { keepSure, lowTimes, oneClock, partsList, sameButTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstToMark } from "./soundfit.mjs";
+import { keepSure, lowTimes, oneClock, partsList, sameButTime, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
 const HERE = import.meta.dirname, ROOT = path.resolve(HERE, "../../..");
 const arg = (k) => {
@@ -137,7 +137,7 @@ for (const id of ids) {
     const meta = JSON.parse(fs.readFileSync(`${D}/m.json`, "utf8")), mt = meta.timing.mt;
     const Al = JSON.parse(fs.readFileSync(`${D}/align.json`, "utf8")), P = JSON.parse(fs.readFileSync(`${D}/passes.json`, "utf8")).passes;
     const c = mt.c.map((x) => [...x]);
-    let nt = 0, held = [];
+    let nt = 0, held = [], heard = 0;
     if (!TIME) for (const mv of pr.moves || []) for (const a of Al.passes) {
       const ps = P[a.k];
       if (ps?.si !== mv.si) continue;
@@ -163,6 +163,7 @@ for (const id of ids) {
         mt.c = b.c;
         nt += b.moves.length;
         held = b.good || [];
+        heard = b.seen;
         say(`   за басом: на місці ${b.ok} з ${b.seen}, поправлено ${b.moves.length}${b.moves.length ? ` (${b.moves.slice(0, 12).map((x) => `${x[0]} ${x[1]}→${x[2]}`).join("; ")})` : ""}`);
       } else say("   басової доріжки немає — час лише за акордами");
     }
@@ -221,18 +222,29 @@ for (const id of ids) {
     }
     if (B0.length !== B1.length || B0.some((s, i) => W(s) !== W(B1[i]) || K(s) !== K(B1[i]))) throw new Error("слова чи акорди тексту змінились — не пишу");
     const mute = new Set(M.timingOf(meta, B1, "mt").marks.filter((x) => x.si >= 0 && !M.sectionWords(B1[x.si]).length).map((x) => x.old));
-    if (TIME && !sameButTime(m1.timing.mt, mt, mute)) throw new Error("змінилось би щось, крім часу акордів, — не пишу");
+    const extra = TIME ? notJustTime(m1.timing.mt, mt, mute) : "";
+    if (extra) throw new Error(`змінилось би щось, крім часу акордів (${extra}), — не пишу`);
     if (fs.existsSync(`${D}/btc.npz`) && !re?.better && (TIME || !mt.by)) {
       const H = chordHints(M, meta, B1);
-      if (H.passes.some((p) => p.toks.length && !p.words)) try {
+      if (H.passes.some((p) => p.toks.length && (TIME || !p.words))) try {
         fs.writeFileSync(`${D}/rebuild-in.json`, JSON.stringify(H));
         sh(PY, ["-I", `${HERE}/rebuild.py`, D], env);
-        const pl = rebuildPlain(M, meta, B1, JSON.parse(fs.readFileSync(`${D}/rebuild.json`, "utf8")), H);
+        const R = JSON.parse(fs.readFileSync(`${D}/rebuild.json`, "utf8")), pl = rebuildPlain(M, meta, B1, R, H);
         mt.c = pl.c;
+        if (TIME && fs.existsSync(`${D}/bassn.json`)) {
+          const bn = JSON.parse(fs.readFileSync(`${D}/bassn.json`, "utf8")), sg = rebuildSung(M, meta, B1, R, bn.pc, bn.hop, H);
+          mt.c = sg.c;
+          for (const k of new Set(sg.moves.map((x) => x[0]))) say(`   за басом, частина цілком: ${B1[H.passes[k].si].name} — ${sg.moves.filter((x) => x[0] === k).map((x) => `${x[1]} ${x[2]}→${x[3]}`).join("; ")}`);
+        }
         for (const [k, was, now, n0, n1] of pl.moves) say(`   без слів, зі звуку наново: ${B1[H.passes[k].si].name} — збіг ${Math.round(was * 100)}% → ${Math.round(now * 100)}%, акордів ${n0} → ${n1}`);
       } catch (ex) {
         say("   частини без слів:", String(ex.stderr || ex).trim().split("\n").pop());
       }
+    }
+    if (TIME) {
+      const f = firstInPart(mt.c, mt.m);
+      mt.c = f.c;
+      for (const x of f.moves) say(`   перший акорд — у своїй частині: ${x[0]} ${x[1]}→${x[2]}`);
     }
     const hand = keepHandTimes(m0.timing.mt.c, mt.c, m0.timing.mt.hc);
     mt.c = hand.c;
@@ -265,6 +277,10 @@ for (const id of ids) {
     if (TIME) nt = mt.c.filter((x) => !m0t.c.some((y) => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
     if (!changed && !m0t.rt && !TIME) {
       say("✓ змін немає — акорди вже на місці");
+      continue;
+    }
+    if (TIME && !nt && !heard && imp.skip.some((x) => /погано збігається/.test(x))) {
+      say("— звук погано збігається з розміткою, час акордів не перевірено");
       continue;
     }
     const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : "змін немає — акорди вже на місці"), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && "розмітка за звуком", re && "час акордів зібрано наново за звуком", np && `пропущені проходи ${np}`, loops.size && "кола акордів на всю частину"].filter(Boolean).join(", ");

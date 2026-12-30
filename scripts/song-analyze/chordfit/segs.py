@@ -2,11 +2,12 @@
 import sys, os, glob, json, re, subprocess, numpy as np, librosa
 D, lst = sys.argv[1], sys.argv[2]; sr = 22050; H = 256
 SKIP = re.compile(r'click|клік|guide|cue|count|vocal|вокал|bgv|choir|lead|auto|playback|full', re.I)
+PART = re.compile(r'playback\s*\((?=\s*(?:bass|бас|other|piano|keys|guitar|synth|strings|drums?)\b)', re.I)
 rows = [l.split(' ', 2) for l in open(lst).read().strip().split('\n')]
 os.makedirs(D + '/st', exist_ok=True)
 mixd = None
 for fid, dl, name in rows:
-    if SKIP.search(name): continue
+    if SKIP.search(PART.sub('(', name)): continue
     p = f'{D}/st/{fid}.mp3'
     loc = os.path.join(os.environ.get('CHORDFIT_TRACKS', ''), os.path.basename(name.strip())) if os.environ.get('CHORDFIT_TRACKS') else ''
     if loc and os.path.exists(loc): p = loc
