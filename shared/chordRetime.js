@@ -205,9 +205,11 @@ function timesFromSound(c, passes, found, guessed) {
   }
   return { c: out, n };
 }
+const confirmed = (meta) => [meta?.ok, meta?.ready].some((x) => !!x && !x.stale);
 export {
   chordHints,
   chordWords,
+  confirmed,
   retimeChords,
   timesFromSound,
   toksOf,

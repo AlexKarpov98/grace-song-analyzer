@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { buildModule } from "../../unit.mjs";
 import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, share } from "./rebuildlib.mjs";
 import { headLoops, missingPasses, withLoops, withPasses } from "./repeats.mjs";
-import { keepSure, lowTimes, oneClock, partsList, sameButTime, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from "./soundfit.mjs";
+import { harmonyLate, keepSure, lowTimes, oneClock, partsList, sameButTime, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from "./soundfit.mjs";
 import { retimeChords, timesFromSound } from "../../../shared/chordRetime.js";
 const HERE = import.meta.dirname, ROOT = path.resolve(HERE, "../../..");
 const arg = (k) => {
@@ -63,7 +63,7 @@ for (const id of ids) {
       continue;
     }
     const all = JSON.parse(r.st || "[]"), st = oneClock(all);
-    if (st.length < all.length) say(`   інше аранжування в теці — не слухаю: ${all.filter((x) => !st.includes(x)).map((x) => x[2]).join(", ")}`);
+    if (st.length < all.length) say(`   інше аранжування чи інший тон — не слухаю: ${all.filter((x) => !st.includes(x)).map((x) => x[2]).join(", ")}`);
     let b0 = r.body || "", m0 = JSON.parse(r.meta || "{}");
     if (SEED) {
       b0 = fs.readFileSync(path.join(SEED, `${id}/b0.txt`), "utf8");
@@ -252,6 +252,11 @@ for (const id of ids) {
       } catch (ex) {
         say("   частини без слів:", String(ex.stderr || ex).trim().split("\n").pop());
       }
+    }
+    if (TIME && fs.existsSync(`${D}/segs.json`)) {
+      const h = harmonyLate(mt.c, JSON.parse(fs.readFileSync(`${D}/segs.json`, "utf8")), mt.m.map((x) => x[0]), held, m0.timing.mt.hc || []);
+      mt.c = h.c;
+      if (h.moves.length) say(`   гармонія звучить раніше за підсвітку: ${h.moves.map((x) => `${x[0]} ${x[1]}→${x[2]}`).join("; ")}`);
     }
     if (TIME) {
       const f = firstInPart(mt.c, mt.m);

@@ -132,6 +132,9 @@ def push(sid, journal=''):
     if os.environ.get('GRACE_WORDS') and not mt: ch = {'was': ch['was']}
     if len(ch) == 1: return True
     r = json.loads(get(f'{APP}/ext/song-db/{sid}', ch))
+    if r.get('locked'):
+        if journal: note(journal, '— пісню підтверджено — нічого не змінено')
+        return False
     if not r.get('ok') and journal: note(journal, '— пісню змінили під час аналізу, не записано — запустіть ще раз')
     if r.get('ok') and os.environ.get('GRACE_WORDS') and mt and journal: note(journal, f'✓ записано: частин {sum(x[1] >= 0 for x in mt["now"]["m"])}, рядків {len(mt["now"]["ln"])}')
     if r.get('ok'): pull(sid)

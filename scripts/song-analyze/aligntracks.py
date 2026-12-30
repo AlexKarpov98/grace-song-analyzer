@@ -39,6 +39,15 @@ def stamped(sql, via=''):
     return sql.rstrip().rstrip(';') + f"; UPDATE song_versions SET via = '{via}' WHERE id = (SELECT MAX(id) FROM song_versions WHERE song_id = {m[1]}) AND actor IS NULL AND via = '' AND at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 seconds')"
 
 
+CONFIRMED = ' OR '.join(f"(json_extract(meta, '$.{k}') IS NOT NULL AND json_extract(meta, '$.{k}.stale') IS NULL)" for k in ('ok', 'ready'))
+
+
+def unlocked(sql):
+    """"""
+    if not os.environ.get('GRACE_AUTO') or not re.match(r'\s*UPDATE resources SET ', sql) or not re.search(r'\$\.timing|SET body', sql): return sql
+    return sql.rstrip().rstrip(';') + f' AND NOT ({CONFIRMED})'
+
+
 def d1_local(sql):
     """"""
     import sqlite3
@@ -50,7 +59,7 @@ def d1_local(sql):
 
 def d1(sql):
     if os.environ.get('GRACE_DB'): return d1_local(sql)
-    sql = stamped(sql)
+    sql = stamped(unlocked(sql))
     r = subprocess.run(['npx', 'wrangler', 'd1', 'execute', 'grace-db', '--remote', '--json', '--command', sql], cwd=REPO, capture_output=True, text=True, check=True)
     return json.loads(r.stdout)[0]['results']
 

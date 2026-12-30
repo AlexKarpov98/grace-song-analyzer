@@ -184,8 +184,21 @@ function notJustTime(was, now, wordless = /* @__PURE__ */ new Set()) {
     return k2;
   };
   const had = new Set((was.c || []).filter((x) => Number.isInteger(x[2])).map((x) => span(x[0])));
+  const per = /* @__PURE__ */ new Map();
+  for (const x of was.c || []) if (Number.isInteger(x[2])) {
+    const k2 = `${span(x[0])}|${id(x)}`;
+    per.set(k2, (per.get(k2) || 0) + 1);
+  }
   const bad = (now.c || []).find((x) => {
     if (Number.isInteger(x[2]) && !had.has(span(x[0]))) return false;
+    if (Number.isInteger(x[2]) && marks.has(id(x))) {
+      const k2 = `${span(x[0])}|${id(x)}`, n2 = per.get(k2) ?? 1;
+      if (n2 > 0) {
+        per.set(k2, n2 - 1);
+        left.set(x[1], (left.get(x[1]) || 0) - 1);
+        return false;
+      }
+    }
     const n = left.get(x[1]) || 0;
     left.set(x[1], n - 1);
     return !(n > 0 && (!Number.isInteger(x[2]) || marks.has(id(x)) || (was.c || []).some((y) => y[1] === x[1] && !Number.isInteger(y[2]))));
@@ -193,9 +206,27 @@ function notJustTime(was, now, wordless = /* @__PURE__ */ new Set()) {
   return bad ? `акорд ${bad[1]} о ${at(bad[0])} — новий або на іншому знаку` : "";
 }
 const sameButTime = (was, now, wordless = /* @__PURE__ */ new Set()) => !notJustTime(was, now, wordless);
-function oneClock(tracks) {
+const toneTag = (name) => {
+  const m = /(?:[^\d\s]\d*|\s)([+-]\d{1,2})(?:\.\w+)?$/.exec(String(name || "").trim());
+  return m && Math.abs(m[1]) < 12 ? Number(m[1]) : 0;
+};
+const ownTone = (tracks) => {
+  const own = tracks.filter((x) => !toneTag(x[2]));
+  return own.length >= 4 ? own : tracks;
+};
+function oneClock(all) {
+  const tracks = ownTone(all);
   const dur = (x) => Number(x[3]) || 0, near = (a, b) => Math.abs(dur(a) - dur(b)) <= 1;
   const known = tracks.filter(dur), size = (x) => known.filter((y) => near(x, y) && y[1] === x[1]).length;
+  const like = (x) => known.filter((y) => Math.abs(dur(x) - dur(y)) < 3).length;
+  const ref = known.filter((x) => /click|guide/i.test(x[2])).sort((a, b) => like(b) - like(a))[0], main = ref ? like(ref) : 0;
+  if (main >= 3) {
+    const far = known.filter((x) => Math.abs(dur(x) - dur(ref)) > 25), alien = far.filter((x) => {
+      const n = far.filter((y) => near(x, y)).length;
+      return n >= 3 && n < main;
+    });
+    if (alien.length) return oneClock(tracks.filter((x) => !alien.includes(x)));
+  }
   const top = [...known].sort((a, b) => size(b) - size(a))[0];
   if (!top || !Number(top[1]) || size(top) < 4) return tracks;
   return tracks.filter((x) => !dur(x) || Number(x[1]) || dur(top) - dur(x) <= 2 && dur(x) - dur(top) <= 2);
@@ -311,6 +342,33 @@ function lowTimes(rec, passes, low, sungTo = () => null, sure = []) {
   }
   return { c, m, moves };
 }
+function harmonyLate(c, segs, marks = [], sure = [], hand = []) {
+  const out = c.map((x) => [...x]), moves = [], S = (segs || []).filter((s) => pc(s[1]) != null);
+  if (S.length < 8) return { c: out, moves };
+  const at = (t) => S.findLast((s) => s[0] <= t);
+  let k = 0, best = -1;
+  for (let d = 0; d < 12; d++) {
+    const n = c.filter((x) => x[1] && at(x[0] + 0.3) && pc(at(x[0] + 0.3)[1]) === (pc(x[1]) + d) % 12).length;
+    if (n > best) {
+      best = n;
+      k = d;
+    }
+  }
+  if (best < c.filter((x) => x[1]).length * 0.5) return { c: out, moves };
+  const is = (s, x) => pc(s[1]) === (pc(x[1]) + k) % 12, near = (l, t) => (l || []).some((v) => Math.abs(v - t) < 0.03);
+  for (let i = 1; i < out.length; i++) {
+    const x = out[i], p = out[i - 1];
+    if (!x[1] || !p[1] || pc(p[1]) === pc(x[1]) || near(sure, x[0]) || near(hand, x[0])) continue;
+    const j = S.findIndex((s) => s[0] > p[0] + 0.5 && s[0] <= x[0] - 0.6);
+    if (j < 1 || !is(S[j], x) || !is(S[j - 1], p)) continue;
+    if (S.some((s, q) => q > j && s[0] < x[0] + 0.1 && !is(s, x))) continue;
+    const m = marks.findLast((t) => t <= x[0] + 0.05);
+    if (m != null && S[j][0] < m - 0.25) continue;
+    moves.push([x[1], x[0], +S[j][0].toFixed(2)]);
+    x[0] = +S[j][0].toFixed(2);
+  }
+  return { c: out, moves };
+}
 const sungEnd = (rec) => (p) => {
   const l = (rec.l || []).filter((x) => x[0] < p.t0).sort((a, b) => a[0] - b[0]).at(-1);
   return l && Number.isFinite(l[3]) ? l[0] + l[3] : null;
@@ -325,6 +383,7 @@ export {
   firstInPart,
   firstToMark,
   fitLow,
+  harmonyLate,
   isSlash,
   keepHandTimes,
   keepSure,
@@ -337,5 +396,6 @@ export {
   sameButTime,
   snapToBass,
   sungEnd,
+  toneTag,
   unpinPedal
 };
