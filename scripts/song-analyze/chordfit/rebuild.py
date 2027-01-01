@@ -19,7 +19,7 @@ z = np.load(f'{D}/btc.npz'); P = np.exp(z['lp'])[:24]; tl = z['t']
 bc = np.load(f'{D}/feat.npz')['bc'].astype(float); tb = np.arange(bc.shape[1]) * 512 / 22050
 beats = np.array(json.load(open(f'{D}/beats.json'))['beats']); downs = np.array(json.load(open(f'{D}/beats.json'))['downbeats'])
 det = 60 / np.median(np.diff(beats)); bpm = float(J.get('bpm') or 0)
-SUB = 2 if bpm and det / bpm > 1.6 else 4
+SUB = 2 if bpm and det / bpm > 1.6 else 4                       # долі, знайдені вдвічі частіше, — це вже восьмі
 if bpm and det / bpm < 0.62: SUB = 8
 if len(beats) < 16: sys.exit('у треках не чути ритму')
 grid, gpos = [], []
@@ -41,11 +41,12 @@ def pool(X, tt):
 
 
 UP = pool(P, tl); UB = pool(bc, tb); UB = UB / np.maximum(1e-9, UB.sum(0))
-sal = np.clip((UB.max(0) - 0.13) / 0.2, 0, 1) * 0.6
-if os.path.exists(f'{D}/bassp.npz'):
+sal = np.clip((UB.max(0) - 0.13) / 0.2, 0, 1) * 0.6              # бас чітко чути? (хрома розмазує час на ±0,2 с — вірити менше)
+if os.path.exists(f'{D}/bassp.npz'):                             # ноти з самої басової доріжки — точні в часі
     bx = np.load(f'{D}/bassp.npz')['x'].astype(float); X = pool(bx, np.arange(bx.shape[1]) * 128 / 11025); e = X.sum(0)
     UB = np.where(e > 0.02, X / np.maximum(1e-9, e), UB); sal = np.where(e > 0.02, np.clip(e / 0.25, 0.3, 1) * WBASS, sal * 0.3)
 
+# тональність треків − тональність тексту
 h = np.bincount(UP.argmax(0)[UP.max(0) > 0.3], minlength=24).astype(float); tx = np.zeros(24)
 for p in PS:
     for c in p['toks']:
@@ -58,6 +59,7 @@ SH = int(np.argmax(sc)) if max(sc) > 0 else 0
 def emis(ch):
     r, mi, b = parse(ch); r = (r + SH) % 12; b = (b + SH) % 12
     c = 2 * r + int(mi)
+    # той самий корінь інакше (мажор/мінор, sus) — теж трохи доказ; обернення (Eb/G) — і корінь акорду в басі
     pr = UP[c] + 0.35 * UP[2 * r + 1 - int(mi)]
     bs = UB[b] + (0.3 * UB[r] if b != r else 0)
     return np.log(np.minimum(pr, 1) + 0.03) * 0.5 + sal * np.log(bs + 0.04) * 0.45
@@ -67,12 +69,12 @@ FREE = np.log(0.35) * 0.5 + sal * np.log(0.2) * 0.45
 G = lambda k, d: float(os.environ.get(k, d))
 LOOPW, LOOP0, SKIP = G('LOOPW', 9), G('LOOP0', 1), G('SKIP', 10)
 ENTER = np.where(gpos == 0, -G('E0', 1.2), np.where(gpos == 1, -G('E1', 2), -G('E2', 2.7))); ENTER[isdown] = -G('ED', .3)
-HW, PW, HS, D1, D2 = G('HW', 1.2), G('PW', 2), G('HS', 0), G('D1', 1.5), G('D2', 0.5)
+HW, PW, HS, D1, D2 = G('HW', 1.2), G('PW', 2), G('HS', 0), G('D1', 1.5), G('D2', 0.5)   # D1, D2 — акорд лише на 16-ту, на восьму
 
 
 def solve(plist, lo, hi, prior=None):
-    """"""
-    st = []; ex = []
+    """Вітербі по станах [вільно][акорди проходу]… на відрізку сітки lo..hi. → {(прохід, позиція): номер у сітці}, сума"""
+    st = []; ex = []                                             # ex: (звідки від, до, куди) — вихід з повтору по колу будь-де
     for k, p, R in plist:
         st.append((k, -1, None)); n = len(p['toks']); a = len(st)
         for r in range(R):
@@ -89,7 +91,7 @@ def solve(plist, lo, hi, prior=None):
         E[s] = e; EN[s] = ENTER[lo:hi].copy(); skip[s] = -SKIP
         ht = p['hint'][j % n]
         if s in loop: EN[s] -= LOOPW if p['words'] else LOOP0
-        if ht is not None and p['words'] and j < n: d = np.abs(g - ht) / BEAT; EN[s] -= np.minimum(HW * d ** 2, 5) + HS * np.maximum(0, d - 2)
+        if ht is not None and p['words'] and j < n: d = np.abs(g - ht) / BEAT; EN[s] -= np.minimum(HW * d ** 2, 5) + HS * np.maximum(0, d - 2)   # далі від слова — дедалі дорожче
         if prior and (k, j) in prior: EN[s] -= np.minimum(PW * np.abs(g - prior[(k, j)]) / U, 3.5)
     dp = np.full(S, -1e9); dp[0] = E[0, 0]; bk = np.zeros((N, S), int)
     cs = np.concatenate([[0], np.cumsum(skip)]); ent = np.zeros(S, int); tok = np.array([x[2] is not None for x in st])
@@ -122,6 +124,7 @@ for k, p in enumerate(PS):
     RR.append(1 if not n else max(1, min(3 if p['words'] else 8, int(u / (4 * n)))))
 PL = [(k, p, RR[k]) for k, p in enumerate(PS)]
 on, tot = solve(PL, 0, T)
+# повтори тієї самої частини грають однаково: спільний ритм (медіана відступів від якоря) — підказка другому кроку
 for _ in range(2):
     prior = {}
     for si in {p['si'] for p in PS if p['toks']}:
@@ -141,6 +144,7 @@ for _ in range(2):
                     u = int(round(med[j] + off[a]))
                     if 0 <= u < T: prior[(k, j)] = float(grid[u])
     on, tot = solve(PL, 0, T, prior)
+# той самий акорд кілька разів поспіль — межі між ними не чути: ділимо порівну
 seq = [(k, j) for k, p in enumerate(PS) for j in range(RR[k] * len(p['toks'])) if (k, j) in on]; tm = {q: float(grid[on[q]]) for q in seq}
 nm = lambda q: parse(PS[q[0]]['toks'][q[1] % len(PS[q[0]]['toks'])])
 i = 0
@@ -157,7 +161,7 @@ def heard(a, b, ch):
     r, mi, bs = parse(ch); r = (r + SH) % 12; bs = (bs + SH) % 12
     u = np.arange(np.searchsorted(grid, a - 0.01), max(np.searchsorted(grid, b - 0.01), np.searchsorted(grid, a - 0.01) + 1)); u = u[u < T]
     if not len(u): return False
-    m = sal[u] > 0.25
+    m = sal[u] > 0.25                                            # бас чути — вирішує він, інакше корінь акорду
     return np.mean(np.where(m, UB[bs, u] >= 0.45, (UP[2 * r, u] + UP[2 * r + 1, u]) > 0.4)) >= 0.5
 
 
@@ -174,6 +178,7 @@ out = []
 for k, p in enumerate(PS):
     n = len(p['toks'])
     out.append([[round(tm[(k, j)], 2), j % n] for j in range(RR[k] * n) if (k, j) in on and (k, j) not in drop])
+# що звучить у кожній клітинці сітки (для судді в rebuildlib.mjs): корінь акорду й нота басу — у тональності тексту, −1 — не чути
 rt = UP[0::2] + UP[1::2]; hr = np.where(rt.max(0) > 0.35, (rt.argmax(0) - SH) % 12, -1); hb = np.where(sal > 0.25, (UB.argmax(0) - SH) % 12, -1)
 units = [[round(float(g), 2), int(a), int(b)] for g, a, b in zip(grid, hr, hb)]
 
@@ -188,6 +193,7 @@ def fit(on):
     return ok / max(1, n)
 
 
+# випадковий збіг: ті самі акорди в іншому порядку (навпаки, перемішані) — теж підганяються під звук; справжній порядок має помітно виграти
 real = fit(solve(PL, 0, T)[0]); keep = [p['toks'] for p in PS]; hk = [p['hint'] for p in PS]; chance = []
 for v in range(4):
     perm = {}

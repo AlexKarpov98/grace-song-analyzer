@@ -1,14 +1,16 @@
+#!/usr/bin/env python3
 """"""
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-try: import site_env
+try: import site_env   # свої адреса й тека; у публічному коді файлу немає — лише змінні середовища
 except ImportError: pass
 URL = os.environ.get('GRACE_URL', '').rstrip('/')
 KEY = os.environ.get('GRACE_EXT_KEY', '')
 JOB = os.environ.get('GRACE_JOB', '')
 DRIVE = os.environ.get('GRACE_DRIVE', '')
 STEMS = os.environ.get('GRACE_STEMS', '1') != '0'
+# Назви доріжок — як розуміє міксер (partKinds / trackUk): своя партія вимикається сама
 STEM_NAMES = {'vocals': 'Vocals', 'drums': 'Drums', 'bass': 'Bass', 'guitar': 'Guitar', 'piano': 'Keys', 'other': 'Other'}
 
 
@@ -21,6 +23,7 @@ def auth():
 
 
 def api(path, body=None, raw=None, ctype='application/json'):
+    # Локальна копія пісні (GRACE_DB): застосунок зараз сам змінить розмітку — спершу віддати своє, потім узяти свіже
     sid = (body or {}).get('song_id') if os.environ.get('GRACE_DB') and path == '/ext/song-analysis' else None
     if sid: import cloud; cloud.push(sid)
     r = send(path, body, raw, ctype)
@@ -48,13 +51,13 @@ def step(script, *args, env=None):
 
 
 def fetch(src, out):
-    """"""
+    """Звук пісні → out/source.wav (44,1 кГц стерео)."""
     wav = os.path.join(out, 'source.wav')
     if os.path.exists(wav):
         return wav
-    if os.environ.get('GRACE_TEST_AUDIO'):
+    if os.environ.get('GRACE_TEST_AUDIO'):   # лише для перевірки: звук з файлу замість завантаження
         src = os.environ['GRACE_TEST_AUDIO']
-    elif src.startswith('/ext/'):
+    elif src.startswith('/ext/'):            # файл, завантажений у застосунок (лише з ключем чи квитком)
         raw = os.path.join(out, 'download')
         req = urllib.request.Request(URL + src, headers={**auth(), 'user-agent': 'grace-song-analyzer'})
         with urllib.request.urlopen(req, timeout=600) as r, open(raw, 'wb') as f:
@@ -75,7 +78,7 @@ def fetch(src, out):
 
 
 def click(out):
-    """"""
+    """Клік за знайденими долями (сильна доля — вище), той самий годинник, що й доріжки."""
     import numpy as np, soundfile as sf
     b = json.load(open(os.path.join(out, 'beats.json')))
     n = sf.info(os.path.join(out, 'source.wav')).frames
@@ -97,6 +100,8 @@ def analyze(src, out, lang='', model='', prompt=''):
         step('sep.py', wav, out)
     step('beats.py', wav, os.path.join(out, 'beats.json'))
     step('chords.py', out)
+    # Текст пісні відомий — підказка розпізнаванню (слова пісні замість схожих)
+    # Свої змінні на кожну пісню (кілька пісень обробляються разом — спільний os.environ переплутав би підказки)
     env = {k: v for k, v in os.environ.items() if k != 'GRACE_PROMPT'}
     if prompt:
         open(os.path.join(out, 'prompt.txt'), 'w').write(prompt)
@@ -107,7 +112,7 @@ def analyze(src, out, lang='', model='', prompt=''):
 
 
 def assemble(out, body, en=''):
-    """"""
+    """Розмітка застосунку (assemble.mjs): слова вокалу ↔ текст пісні; англійський вокал — з англійськими словами пісні."""
     words = json.load(open(os.path.join(out, 'words.json')))
     sung_en = sum(bool(re.search(r'[a-z]', w['text'], re.I)) for w in words) > len(words) / 2
     tdir = tempfile.mkdtemp()
@@ -123,7 +128,7 @@ def assemble(out, body, en=''):
 
 
 def upload_stems(out, title, song_id):
-    """"""
+    """Доріжки MP3 320 кбіт/с стерео → Google Диск (rclone) → /ext/drive. Повертає id записів (tg<id> — ключ розмітки міксера)."""
     if not DRIVE or not STEMS:
         return []
     folder = f'{DRIVE}/{re.sub(r"[\\/:*?\"<>|]", " ", title).strip()} (аналізатор)'
@@ -141,7 +146,7 @@ def upload_stems(out, title, song_id):
 
 
 def stems_to_app(out, song_id):
-    """"""
+    """Без rclone (GitHub): доріжки MP3 через застосунок на Google Диск адміна (/ext/analyze-stem). Диск не під'єднано — без доріжок."""
     ids = []
     names = {**STEM_NAMES, 'click': 'Click'}
     for k, n in names.items():
@@ -162,12 +167,13 @@ def stems_to_app(out, song_id):
 
 
 def ai_lyrics(out, title=''):
-    """"""
+    """Текст і частини від ШІ (Gemini через застосунок, /ext/song-lyrics): виправлені слова, рядки, частини в порядку виконання."""
     words = [w for s in json.load(open(os.path.join(out, 'words.json'))) for w in s['w']]
     r = api('/ext/song-lyrics', {'words': words, 'title': title})
     secs = [s for s in r.get('sections', []) if s.get('name') and s.get('lines')]
     if len(secs) < 2:
         raise RuntimeError('ШІ не поділив пісню на частини')
+    # Частини без слів: вступ (голос починається пізніше ~5 с), програші (пауза вокалу > 10 с) — акорди тактами допише assemble.mjs
     b = json.load(open(os.path.join(out, 'beats.json')))
     start = (b.get('downbeats') or [0])[0]
     full, n_inst = [], 0
@@ -180,7 +186,7 @@ def ai_lyrics(out, title=''):
             full.append({'name': 'Instrumental' + (f' {n_inst}' if n_inst > 1 else ''), 'lines': []})
     secs = full
     first = {}
-    for s in secs: first.setdefault(s['name'], s)
+    for s in secs: first.setdefault(s['name'], s)      # у тексті — перший прохід кожної частини
     body = '\n\n'.join((f"[{n}]\n" + '\n'.join(x.strip() for x in s['lines'] if x.strip())).strip() for n, s in first.items())
     order = []
     for s in secs:
@@ -190,7 +196,8 @@ def ai_lyrics(out, title=''):
 
 
 def make_lyrics(out, title=''):
-    """"""
+    """Нова пісня без тексту: текст з акордами й порядок виконання. Спершу ШІ (виправлені слова й частини), не вийшло — lyrics.mjs
+    (частини за повторами); далі assemble.mjs ставить акорди над словами за часом."""
     try:
         if not KEY and not JOB: raise RuntimeError('без ключа застосунку')
         body, order = ai_lyrics(out, title)
@@ -206,7 +213,7 @@ def make_lyrics(out, title=''):
 
 
 def rechord(out, body):
-    """"""
+    """Наявний текст (акорди в ньому для слів не важать) → той самий текст з акордами над словами, де вони міняються в цьому записі."""
     ch = os.path.join(out, 'song-chords.txt')
     if os.path.exists(ch): os.remove(ch)
     tmp = os.path.join(out, 'body.txt'); open(tmp, 'w').write(body)
@@ -224,6 +231,7 @@ def process(item, base):
     log(f'«{title}» — {url}')
     out = os.path.join(base, str(sid))
     body, order = (item.get('body') or '').strip(), ''
+    # Нова пісня без тексту — слова записуємо точнішою моделлю, текст і порядок складає lyrics.mjs
     analyze(url, out, model=os.environ.get('GRACE_WHISPER', 'medium'), prompt=body)
     if not body:
         body, order = make_lyrics(out, title)
@@ -237,11 +245,13 @@ def process(item, base):
     if not sources:
         sources.append('live')
     chords = json.load(open(os.path.join(out, 'chords.json')))
+    # Текст уже був — акорди над словами наново за часом цього запису (сервер замінить лише текст, який склав аналізатор
+    # і ніхто не правив). Співають англійською, а текст український, — акорди з цього запису до слів не прив'язати, не чіпаємо.
     sent = {'body': body, 'order': order} if order or not (item.get('body') or '').strip() else {}
     if not sent and rep.get('sung') != 'en':
         chorded = rechord(out, body)
         if chorded: sent = {'body': chorded}
-    timing.setdefault('parts', 'sound')
+    timing.setdefault('parts', 'sound')   # частини — зі звуку й тексту пісні
     r = api('/ext/song-analysis', {'song_id': sid, 'sources': sources, 'timing': timing, 'link': url if yt_id(url) else '',
                                    'key': chords.get('key', ''), 'bpm': bpm_of(out), **sent})
     log('  застосунок:', r)
@@ -265,12 +275,14 @@ def main():
             sys.exit('Потрібна змінна GRACE_EXT_KEY')
         base = os.environ.get('GRACE_WORK', os.path.join(HERE, 'work'))
         items = api('/ext/analyze-queue').get('items', [])
+        # Кожна пісня — свої підпроцеси (Demucs, Whisper), тож потоки справді йдуть паралельно; пам'яті треба ~3–4 ГБ на пісню —
+        # на Mac з 8 ГБ ставте GRACE_THREADS=1
         threads = max(1, int(os.environ.get('GRACE_THREADS', '3') or 3))
         log(f'у черзі: {len(items)} · потоків: {threads}')
         def one(it):
             try:
                 process(it, base)
-            except Exception as e:
+            except Exception as e:  # пісня не вдалась — застосунок повідомить того, хто просив, і прибере з черги
                 log(f'  «{it.get("title", "")}» помилка:', e)
                 try: api('/ext/song-analysis', {'song_id': it['song_id'], 'error': str(e)[:300]})
                 except Exception as e2: log('  не вдалось повідомити:', e2)

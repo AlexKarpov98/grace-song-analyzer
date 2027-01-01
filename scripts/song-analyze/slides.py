@@ -1,9 +1,9 @@
 """"""
 import json, os, re, sys, time
 
-LEAD = 0.5
-SURE = 0.1
-NEED = 0.65
+LEAD = 0.5       # слайд — за пів секунди до першого слова (як ставить людина: 0,3–0,8)
+SURE = 0.1       # рядок почуто: оцінка зіставлення зі звуком
+NEED = 0.65      # стільки рядків має бути почуто
 MID = 0.12
 
 
@@ -71,7 +71,8 @@ def missing(m, names, SL, order):
 
 
 def fill(m, plan, SL, align, dur, off=0.0):
-    """"""
+    """Мітки для частин з missing(): стару частину й нові, що за нею, шукаємо у звуці разом, по порядку рядків, у її часі; нова частина
+    починається зі свого першого рядка. Рядок не почуто — частку часу за кількістю рядків."""
     text = lambda si: [sung(x) for x in SL[si]]
     add = []
     for k, extra in plan.items():
@@ -89,7 +90,7 @@ def fill(m, plan, SL, align, dur, off=0.0):
 
 
 def why_not(m, names, SL, order):
-    """"""
+    """Чому структура не готова ('' — готова): частини мають стояти в часі саме в порядку пісні."""
     have = [si for _, si in m if 0 <= si < len(SL) and SL[si]]
     if len(m) < 3 or not have: return 'частини пісні ще не розставлено в часі'
     if len(names) != len(SL): return 'частини в розмітці не ті, що в тексті'
@@ -102,16 +103,17 @@ def why_not(m, names, SL, order):
     return ''
 
 
-TAIL = 6.0
+TAIL = 6.0   # стільки спів може тягнутись у програш, що далі: ширше вікно знаходило останній рядок приспіву вже в кінцівці
 
 
 def fit(m, SL, align, dur, off=0.0):
-    """"""
+    """Частини m (секунди розмітки) + текст SL → [{t: початок співу, si, li, w: слова, p, k: номер мітки}]. align(рядки, від, до) — у часі запису."""
     out = []
     for k in range(len(m) - 1):
         si = m[k][1]
         if not (0 <= si < len(SL)) or not SL[si]: continue
         q = next((q for q in range(k + 1, len(m)) if m[q][1] < 0 or (m[q][1] < len(SL) and SL[m[q][1]])), len(m) - 1)
+        # Частина починається з розспіву — запасу перед міткою не беремо: перший рядок зі словами знаходився в останньому рядку попередньої
         lo, hi = max(0.0, m[k][0] - (0.0 if hum(SL[si][0]) else 1.5) - off), min(dur, m[q][0] + 0.5 - off, m[k + 1][0] + TAIL - off)
         r = align([sung(x) for x in SL[si]], lo, hi) if hi - lo > 1.5 else [None] * len(SL[si])
         for li, x in enumerate(r):
@@ -135,19 +137,20 @@ def seam(rows, m, SL, align, dur, off=0.0):
     for r in rows: by.setdefault(r['k'], []).append(r)
     for k in sorted(by):
         a, b = by[k], by.get(k + 1)
-        if not b or not a[-1]['w'] or not b[0]['w'] or a[-1]['w'][-1][1] <= b[0]['t'] - 0.7: continue
+        if not b or not a[-1]['w'] or not b[0]['w'] or a[-1]['w'][-1][1] <= b[0]['t'] - 0.7: continue   # впритул — вікно попередньої могло обрізати її останнє слово
         lo, hi = max(0.0, m[k][0] - 1.5 - off), min(dur, m[k + 2][0] + 0.5 - off)
         z = align(text(m[k][1]) + text(m[k + 1][1]), lo, hi)
         if len(z) <= len(a): continue
         x, y = z[len(a) - 1], z[len(a)]
         if not x or not y or x['p'] < max(0.03, a[-1]['p']) or y['t'] < x['w'][-1][1] - 0.05: continue
         for r, v in ((a[-1], x), (b[0], y)): r.update(t=v['t'] + off, p=v['p'], w=[[w[0] + off, w[1] + off] for w in v['w']])
+        # Мітка частини не може стояти посеред слів попередньої
         if m[k + 1][0] < x['w'][-1][1] + off - 0.3: m[k + 1][0] = round(y['t'] + off, 2)
     return rows
 
 
 def settle(rows, m):
-    """"""
+    """Нечітко почутий рядок повторюваної частини — там само від її початку, де в найкраще почутому проході. Вертає частку рядків, яким віримо."""
     best = {}
     for r in rows:
         if r['t'] is not None and r['p'] > best.get((r['si'], r['li']), {'p': 0})['p']: best[(r['si'], r['li'])] = r
@@ -159,14 +162,14 @@ def settle(rows, m):
         if not b or b is r or b['p'] < SURE / 4: continue
         at, d = b['t'] - m[b['k']][0], m[r['k']][0] - m[b['k']][0]
         nxt = m[r['k'] + 1][0]
-        if m[r['k']][0] + at >= nxt - 0.3: continue
-        if r['t'] is not None and abs(r['t'] - m[r['k']][0] - at) <= 0.6: ok += 1
+        if m[r['k']][0] + at >= nxt - 0.3: continue   # цей прохід коротший
+        if r['t'] is not None and abs(r['t'] - m[r['k']][0] - at) <= 0.6: ok += 1   # почуто там само, хоч і нечітко
         r['t'] = b['t'] + d; r['w'] = [[a + d, e + d] for a, e in b['w']]
     return ok / max(1, sum(1 for r in rows if not r.get('hum')))
 
 
 def even(rows, m):
-    """"""
+    """Розспіви без слів (hum) — порівну між кінцем попереднього почутого рядка (чи початком частини) і наступним почутим (чи кінцем частини)."""
     by = {}
     for r in rows: by.setdefault(r['k'], []).append(r)
     for k, rs in by.items():
@@ -192,7 +195,7 @@ def middle(rows):
 
 
 def lines(rows, m):
-    """"""
+    """→ (мітки частин, ln: рядок на екран, l: рядки співу, wa: слова). Перший рядок — разом з частиною; співати почали раніше — і частина раніше."""
     m = [list(x) for x in m]; ln, l, wa, cnt = [], [], [], {}
     for r in rows:
         if r['t'] is None: continue
@@ -212,7 +215,7 @@ def lines(rows, m):
 
 
 def late(rows, ln):
-    """"""
+    """Рядки, яких на екрані менше секунди, — ознака, що частина стоїть не там."""
     return sum(1 for a, b in zip(ln, ln[1:]) if b[0] - a[0] < 0.7)
 
 
@@ -243,7 +246,7 @@ def main(sid):
     def write(m, ln, l, wa, share, rows, fl):
         now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
         new = {'m': m, 's': mt['s'], 'ln': ln, 'l': l, 'wa': wa, 'lines': 'service', 'at': now, 'parts': mt.get('parts') or 'service'}
-        for k, t in tm.items():
+        for k, t in tm.items():   # та сама розмітка під доріжками — на їхньому годиннику
             if k != 'mt' and (not re.fullmatch(r'tg\d+', k) or [v[1] for v in t.get('m') or []] != [v[1] for v in mt['m0']]): continue
             ds = sorted(a[0] - b[0] for a, b in zip(t['m'], mt['m0'])); sh = ds[len(ds) // 2]
             if ds[-1] - ds[0] > 1: continue
@@ -268,11 +271,11 @@ def main(sid):
         if not os.path.exists(os.path.join(rd, 'em.npz')) and not os.path.exists(os.path.join(rd, 'vocals.wav')): run.step('sep.py', run.fetch(p, rd), rd)
         em = falign.cached(rd); end = em[0].shape[0] * em[1]
         tries, m1 = [], {}
-        for x in dict.fromkeys([0.0, *dl]):
+        for x in dict.fromkeys([0.0, *dl]):   # доріжки зі зсувом у міксері: розмітка може стояти на годиннику міксера чи файлів
             m1[x] = [list(v) for v in mt['m']]
             if plan: m1[x] = fill(m1[x], plan, SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
             rows = fit(m1[x], SL, lambda t, a, b: falign.align(None, t, a, b, em), end, off + x)
-            mid = middle(rows)
+            mid = middle(rows)   # до settle: лише те, що справді почуто
             tries.append((mid, settle(rows, m1[x]), x, even(rows, m1[x])))
         mid, share, x, rows = max(tries, key=lambda v: v[0])
         m, ln, l, wa = lines(rows, m1[x]); fl = late(rows, ln)
@@ -287,7 +290,7 @@ def main(sid):
 
 
 def short(ln):
-    """"""
+    """Де рядок на екрані менше секунди: ['4:36', …] — щоб людина знала, що послухати."""
     return [f'{int(b[0] // 60)}:{int(b[0] % 60):02d}' for a, b in zip(ln, ln[1:]) if b[0] - a[0] < 0.7]
 
 

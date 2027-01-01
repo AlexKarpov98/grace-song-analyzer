@@ -1,7 +1,12 @@
+#!/usr/bin/env python3
+# (≈ 2–2,5 хв звуку, Range — не весь файл), ffmpeg → моно 22 кГц, хрома (CQT) → тональність (профілі Крумгансля, як key_of у chordlib.py),
+# і віддає назад (POST /ext/track-keys). Сервер сам вирішує, які доріжки не в тональності з рештою пісні, і застосунок їх ховає.
+# Тиша чи шум (немає чітких нот) — 'x' (не рахуємо). Запуск: GitHub Actions (track-keys.yml, квиток job) чи вручну з ключем:
+#   GRACE_APP=https://… GRACE_KEY=<EXT_KEY> python3 keys.py      (або GRACE_JOB=<квиток>)
 import json, os, subprocess, sys, time, urllib.request
 import numpy as np, librosa
 
-try: import site_env
+try: import site_env   # свої адреса й тека; у публічному коді файлу немає — лише змінні середовища
 except ImportError: pass
 APP = os.environ.get('GRACE_APP', '').rstrip('/')
 HDR = {'user-agent': 'grace-track-keys'}
@@ -21,7 +26,7 @@ def fetch(src):
     req = urllib.request.Request(src, headers={**HDR, 'range': 'bytes=0-2600000'})
     with urllib.request.urlopen(req, timeout=90) as r: return r.read()
 
-REL = lambda k: (NOTES.index(k[:-1]) + 3) % 12 if k.endswith('m') else NOTES.index(k)
+REL = lambda k: (NOTES.index(k[:-1]) + 3) % 12 if k.endswith('m') else NOTES.index(k)   # споріднений мажор: Am = C
 
 def scores(tot):
     return sorted([(np.corrcoef(np.roll(MAJ, k), tot)[0, 1], NOTES[k]) for k in range(12)] + [(np.corrcoef(np.roll(MIN, k), tot)[0, 1], NOTES[k] + 'm') for k in range(12)], reverse=True)
@@ -33,14 +38,15 @@ def chroma_tot(y):
 
 def key_of(raw):
     """"""
+    # Обрізаний MP3 ffmpeg декодує до місця обриву (помилки кінця — не страшні)
     p = subprocess.run(['ffmpeg', '-v', 'quiet', '-i', 'pipe:0', '-ac', '1', '-ar', '22050', '-f', 'f32le', 'pipe:1'], input=raw, capture_output=True)
     y = np.frombuffer(p.stdout, dtype=np.float32)
     if len(y) < 22050 * 8: return 'x', 0, []
     rms = librosa.feature.rms(y=y, hop_length=2048)[0]
-    if float(np.percentile(rms, 90)) < 0.005: return 'x', 0, []
+    if float(np.percentile(rms, 90)) < 0.005: return 'x', 0, []   # майже тиша (доріжка починається пізніше)
     tot = chroma_tot(y)
     if tot.sum() <= 0: return 'x', 0, []
-    if tot.max() / (tot.mean() + 1e-9) < 1.3: return 'x', 0, []
+    if tot.max() / (tot.mean() + 1e-9) < 1.3: return 'x', 0, []   # нот не видно (шум, ударні) — не рахуємо
     sc = scores(tot)
     best = sc[0]
     if best[0] <= 0.45: return 'x', 0, prof(tot)
@@ -53,6 +59,7 @@ def key_of(raw):
     sure = int(best[0] >= 0.6 and best[0] - other >= 0.08 and all(k != 'x' and REL(k) == REL(best[1]) for k in halves))
     return best[1], sure, prof(tot)
 
+# Профіль нот доріжки (12 чисел, найбільше = 1): сервер порівнює його з рештою набору — чи справді зсув робить доріжку ближчою до пісні
 prof = lambda tot: [round(float(v), 3) for v in tot / (tot.max() + 1e-9)]
 
 def one(it):

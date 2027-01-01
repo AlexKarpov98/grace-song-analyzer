@@ -1,3 +1,4 @@
+# Розпізнавання акордів: ознаки (хрома доріжок у долях) і декодування (шаблони + бас + тональність + Вітербі)
 import json,numpy as np,librosa,soundfile as sf,os
 NOTES=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B']
 def feats(d):
@@ -8,7 +9,7 @@ def feats(d):
     for p,lo,oc in [('bass','C1',3),('guitar','C2',5),('piano','C2',5),('other','C2',5)]:
         y,sr=sf.read(f'{d}/{p}.wav',dtype='float32'); y=librosa.resample(y.mean(1),orig_sr=sr,target_sr=22050)
         c=librosa.feature.chroma_cqt(y=y,sr=22050,hop_length=1024,n_octaves=oc,fmin=librosa.note_to_hz(lo))
-        e=librosa.feature.rms(y=y,hop_length=1024)[0]; n=min(c.shape[1],len(e)); c,e=c[:,:n],e[:n]
+        e=librosa.feature.rms(y=y,hop_length=1024)[0]; n=min(c.shape[1],len(e)); c,e=c[:,:n],e[:n]   # rms буває на кадр коротший за хрому
         t=librosa.frames_to_time(np.arange(c.shape[1]),sr=22050,hop_length=1024)
         edges=np.concatenate([[0],beats,[t[-1]]])
         C=[];E=[]
@@ -85,6 +86,7 @@ def decode_btc(F, beats, btc, sub=4, wour=1.0, wb=2.0, stay=0.5, kp=0.25, nthr=0
     ours = wour * (T @ Hn) + wb * Bn[roots]
     bi = np.clip(np.searchsorted(F['edges'], g[:-1] + 1e-6, side='right') - 1, 0, ours.shape[1] - 1)
     S = Sb[:24] + ours[:, bi]
+    # Тональність за часом акордів: I ii iii IV V vi трохи ймовірніші (C#m у B мажорі, а не C#)
     pr = np.exp(Sb[:24]).sum(1); best = None
     for r in range(12):
         dia = [2 * r, 2 * ((r + 2) % 12) + 1, 2 * ((r + 4) % 12) + 1, 2 * ((r + 5) % 12), 2 * ((r + 7) % 12), 2 * ((r + 9) % 12) + 1]

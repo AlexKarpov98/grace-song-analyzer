@@ -1,3 +1,8 @@
+# Доріжки пісні: vocals, drums, bass, guitar, piano, other (44,1 кГц стерео WAV). python sep.py <source.wav> <тека>
+#   htdemucs_6s (як було)                     вокал 7,2 / 5,5 · барабани 10,2 / 9,9 · бас 10,2 / 10,4 · гітара 0,8 / 1,6 · клавішні 0,0 / 0,1
+#   BS-RoFormer + htdemucs_ft + 6s            вокал 8,6 / 6,9 · барабани 10,9 / 10,8 · бас 11,0 / 10,8 · гітара 0,4 / 1,6 · клавішні 0,0 / 0,2
+#   BS-Roformer SW                            вокал 8,7 / 7,0 · барабани 12,0 / 12,4 · бас 12,5 / 13,3 · гітара 3,6 / 2,7 · клавішні 1,7 / 2,5
+# Немає audio-separator (GitHub, GRACE_SEP=fast) — як раніше, одна модель htdemucs_6s.
 import json, os, sys, time, shutil, fractions, importlib, subprocess, tempfile
 import numpy as np, soundfile as sf
 
@@ -21,7 +26,7 @@ def fit(y, n):
 
 
 def write(name, y):
-    sf.write(f'{out}/{name}.wav', y, SR, subtype='FLOAT')
+    sf.write(f'{out}/{name}.wav', y, SR, subtype='FLOAT')   # float — без обрізання піків (решта рахується відніманням)
     print(name, round(float(np.sqrt((y ** 2).mean())), 4))
 
 
@@ -72,7 +77,7 @@ t0 = time.time()
 mode = os.environ.get('GRACE_SEP', 'best')
 try:
     if mode == 'fast': raise ImportError('GRACE_SEP=fast')
-    import audio_separator
+    import audio_separator  # noqa: F401
     best()
 except ImportError as e:
     print('швидкий режим:', e)

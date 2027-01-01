@@ -19,13 +19,13 @@ def model():
     if not _M:
         import torch
         from torchaudio.pipelines import MMS_FA
-        m = MMS_FA.get_model(with_star=True).to('cpu').eval()
+        m = MMS_FA.get_model(with_star=True).to('cpu').eval()   # не завантажилась — _M лишається порожнім, наступний виклик пробує знову
         _M.update(dev='cpu', d=MMS_FA.get_dict(star='*'), m=m)
     return _M
 
 
 def emissions(wav, a=0.0, b=None):
-    """"""
+    """Імовірності звуків кроком ~20 мс для відрізка [a, b) файлу; шматками по 30 с з перекриттям 2 с."""
     import torch, soundfile as sf, numpy as np, librosa
     M = model()
     info = sf.info(wav); b = min(b or info.duration, info.duration)
@@ -46,7 +46,7 @@ def emissions(wav, a=0.0, b=None):
 
 
 def cached(rd):
-    """"""
+    """Імовірності звуків вокалу запису — раз на запис (rd/em.npz): далі вокал не потрібен, зіставлення — секунди."""
     import numpy as np, torch, os
     f = os.path.join(rd, 'em.npz')
     if os.path.exists(f):
@@ -59,7 +59,7 @@ def cached(rd):
 
 
 def align(wav, lines, a=0.0, b=None, em=None):
-    """"""
+    """Рядки (у порядку співу) → час кожного слова. Рядок без жодної літери — пропускаємо (None)."""
     import torch, torchaudio.functional as F
     M = model(); D = M['d']
     if em is None: em = emissions(wav, a, b)
@@ -76,6 +76,7 @@ def align(wav, lines, a=0.0, b=None, em=None):
     if not spans or len(toks) >= E.shape[0]: return [None] * len(lines)
     al, sc = F.forced_align(E.unsqueeze(0), torch.tensor([toks], dtype=torch.int32), blank=0)
     al, sc = al[0].tolist(), sc[0].exp().tolist()
+    # кадри кожного токена: послідовність al — токени з повторами й порожніми (0); відновлюємо, який токен за рахунком на кадрі
     pos, k, prev = [], -1, None
     for f, t in enumerate(al):
         if t != 0 and t != prev: k += 1

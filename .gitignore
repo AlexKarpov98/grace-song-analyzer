@@ -1,3 +1,5 @@
 __pycache__/
 scripts/song-analyze/models/
 scripts/song-analyze/work/
+scripts/song-analyze/site_env.py
+scripts/song-analyze/.dbg.mjs

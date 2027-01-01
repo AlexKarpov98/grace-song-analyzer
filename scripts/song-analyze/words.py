@@ -1,3 +1,5 @@
+# Слова вокалу з часом кожного слова (faster-whisper). python words.py <vocals.wav> [модель] [мова]
+# Доріжка вокалу після розділення чиста, тож фрази нарізаємо самі за гучністю (≤ 25 с) і розпізнаємо кожну окремо:
 import sys, json, time, os, re, subprocess
 import numpy as np
 from faster_whisper import WhisperModel
@@ -16,7 +18,7 @@ if prompt:
 
 
 def phrases(a, hop=0.05, gap=0.7, pad=0.25, maxlen=25.0):
-    """"""
+    """Ділянки з голосом: гучність вище порогу (від гучності самого вокалу), паузи коротші за gap — разом; довгі — різати в найтихшому місці."""
     h = int(hop * SR)
     rms = np.sqrt(np.convolve(a ** 2, np.ones(h) / h, mode='same')[::h] + 1e-12)
     thr = max(0.004, np.percentile(rms, 95) * 0.12)
@@ -34,7 +36,7 @@ def phrases(a, hop=0.05, gap=0.7, pad=0.25, maxlen=25.0):
     for a0, b0 in merged:
         t0, t1 = max(0, a0 * hop - pad), min(len(a) / SR, b0 * hop + pad)
         if t1 - t0 < 0.4: continue
-        while t1 - t0 > maxlen:
+        while t1 - t0 > maxlen:   # задовга фраза — різати в найтихшому місці між 12 і 25 с
             i0, i1 = int((t0 + 12) / hop), int((t0 + maxlen) / hop)
             cut = (i0 + int(np.argmin(rms[i0:i1]))) * hop
             out.append((t0, cut)); t0 = cut

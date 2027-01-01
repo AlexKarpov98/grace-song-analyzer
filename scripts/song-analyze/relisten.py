@@ -1,3 +1,6 @@
+#   • голос звучить, а слів понад 6 с немає, — слова, які почули (упевнено), додаємо;
+#   • відокремлена групка слів (≤ 14 с, довкола ≥ 5 с без слів), якої без підказки не чути, — вигадка: прибираємо.
+# python relisten.py <vocals.wav> [модель] [мова] — виправляє words.json поруч (початковий — words0.json). Раз на запис.
 import sys, os, re, json, time, shutil
 import numpy as np, soundfile as sf, librosa
 from faster_whisper import WhisperModel
@@ -6,7 +9,7 @@ import voxcheck
 src = sys.argv[1]; d = os.path.dirname(src); wj, w0 = os.path.join(d, 'words.json'), os.path.join(d, 'words0.json')
 model = sys.argv[2] if len(sys.argv) > 2 else 'medium'
 lang = sys.argv[3] if len(sys.argv) > 3 else 'uk'
-if os.path.exists(w0): sys.exit(0)
+if os.path.exists(w0): sys.exit(0)   # уже слухали
 t00 = time.time()
 segs = json.load(open(wj)); words = sorted(w for s in segs for w in s['w'])
 y, sr = sf.read(src, always_2d=True); y = librosa.resample(y.mean(axis=1).astype('float32'), orig_sr=sr, target_sr=16000); dur = len(y) / 16000
@@ -28,6 +31,7 @@ def hear(a, b):
 
 
 key = lambda w: re.sub(r'[^а-яіїєґa-z]', '', w.lower())
+# 1. Вигадані групки
 groups = []
 for w in words:
     if groups and w[0] - groups[-1][-1][1] < 5: groups[-1].append(w)
@@ -40,7 +44,7 @@ for i, g in enumerate(groups):
         drop += g; print(f'вигадка {g[0][0]:.1f}–{g[-1][1]:.1f}: {" ".join(w[2] for w in g)}')
 words = [w for w in words if w not in drop]
 add = []
-for rnd in (11, 13, 9):
+for rnd in (11, 13, 9):   # вікно, на якому розпізнавання мовчить, зсунуте на пару секунд часто чує все — до трьох кіл
     ws = sorted(words + add); n0 = len(add)
     for e0, s1 in zip([0.0] + [min(w[1], w[0] + 3) for w in ws], [w[0] for w in ws] + [dur]):
         if s1 - e0 < 6 or share(e0, s1) < 0.5: continue

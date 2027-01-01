@@ -1,11 +1,12 @@
+#!/usr/bin/env python3
 """"""
 import json, os, re, shutil, subprocess, sys, time
 import numpy as np, soundfile as sf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import aligntracks as at
-import run
+import aligntracks as at  # noqa: E402
+import run  # noqa: E402
 
 APPLY = '--apply' in sys.argv
 SKIP = re.compile(r'click|клік|guide|гід|cue|count|reference|semitone', re.I)
@@ -48,7 +49,7 @@ def other_set(fo, files, out, aud):
 
 
 def prepare(fo, files, out):
-    """"""
+    """Доріжки з Диска → out/<група>.wav і out/source.wav (готовий мікс, якщо є, інакше сума доріжок)."""
     raw = os.path.join(out, 'raw'); os.makedirs(raw, exist_ok=True)
     use = {f: group_of(f) for f in files}
     need = [f for f, g in use.items() if g]
@@ -65,7 +66,7 @@ def prepare(fo, files, out):
     for f, a in aud.items():
         if use.get(f): sums[use[f]][:len(a)] += a
     total = sum(sums.values())
-    src = total
+    src = total   # сума самих партій: розмітка одразу на годиннику партій (clock: 'stems'); готовий мікс має інший початок (відлік)
     peak = float(max(np.abs(total).max(), np.abs(src).max())) or 1.0; g = 0.95 / peak if peak > 0.95 else 1.0
     for k, y in sums.items(): sf.write(os.path.join(out, f'{k}.wav'), y * g, 44100, subtype='FLOAT')
     sf.write(os.path.join(out, 'source.wav'), src * g, 44100)
@@ -77,7 +78,7 @@ def yt(*args):
 
 
 def search(song, dur, artist):
-    """"""
+    """Кандидати на студійну версію: кілька запитів (виконавець — з пісні чи з каналу старого відео), довжина як у треків."""
     if not artist and song.get('vid'):
         r = yt('--skip-download', '--print', '%(artist,uploader,channel)s', f'https://youtu.be/{song["vid"]}')
         artist = re.sub(r'\s*-\s*Topic$|VEVO$|\bOfficial\b', '', (r.stdout or '').strip().split('\n')[0], flags=re.I).strip()[:60]
@@ -95,7 +96,7 @@ def search(song, dur, artist):
 
 
 def same(T, path):
-    """"""
+    """Чи це той самий запис, що треки: один зсув у трьох місцях. Повертає зсув (треки − відео, с) або None."""
     V = at.feats(at.load(path)); nV = len(V[0])
     lag, conf = at.find(T, V)
     w = int(30 * at.FPS); checks = []
@@ -156,7 +157,8 @@ def local_song_lyrics(body):
 
 
 _api = run.api
-def api_local(path, body=None, **kw):
+def api_local(path, body=None, **kw):   # run.ai_lyrics кличе /ext/song-lyrics — тут він іде напряму до Flash-Lite
+    # Без свого ключа (хмара, song-service.yml) — через застосунок: той самий Gemini, квиток пісні
     return local_song_lyrics(body) if path == '/ext/song-lyrics' and gem_key() else _api(path, body, **kw)
 run.api = api_local
 GEM_FILE = os.path.expanduser('~/.grace-analyzer/studio-gemini.json')
@@ -167,7 +169,7 @@ class Stop(Exception):
     pass
 
 
-GEM_OFF = ''
+GEM_OFF = ''   # причина, чому Gemini сьогодні вже не чіпаємо (ліміт, понеділок…) — пісні з Guide йдуть далі, без Guide — чекають
 
 
 def kyiv_now():
@@ -191,13 +193,13 @@ def gemini_lyrics(d, title):
     if why: GEM_OFF = why; raise Stop(why)
     day = kyiv_now().strftime('%F')
     st = json.load(open(GEM_FILE)) if os.path.exists(GEM_FILE) else {}
-    st[day] = st.get(day, 0) + 1; json.dump(st, open(GEM_FILE, 'w'))
+    st[day] = st.get(day, 0) + 1; json.dump(st, open(GEM_FILE, 'w'))   # рахуємо спробу (і невдала могла з'їсти ліміт)
     for k in range(2):
         try:
             return run.ai_lyrics(d, title)[0]
         except Exception as ex:
             body = ''
-            try: body = ex.read().decode('utf8', 'replace')
+            try: body = ex.read().decode('utf8', 'replace')   # urllib HTTPError — текст відповіді сервера
             except Exception: pass
             if getattr(ex, 'code', 0) == 429 or re.search(r'ліміт|limit|quota|429', body + str(ex), re.I):
                 GEM_OFF = f'Gemini: ліміт ({body[:120] or ex})'; raise Stop(GEM_OFF)
@@ -219,8 +221,35 @@ def guide_words(audio, model, lang, prompt):
     return [[round(w.start, 2), round(w.end, 2), w.word.strip()] for s_ in segs for w in (s_.words or [])]
 
 
-def guide_timing(song, fo, files, d):
+def utterances(audio, sr=16000, hop=800, gap=0.9):
+    """Відрізки голосу Guide [(від, до) у секундах]: гучніше 6% найгучнішого, пауза коротша за gap — той самий."""
+    n = len(audio) // hop
+    if not n: return []
+    e = np.sqrt((audio[:n * hop].reshape(-1, hop) ** 2).mean(1)); q = hop / sr; out = []
+    if e.max() < 1e-3: return []
+    for i in np.flatnonzero(e > e.max() * 0.06):
+        if out and i * q - out[-1][1] < gap: out[-1][1] = (i + 1) * q
+        else: out.append([i * q, (i + 1) * q])
+    return [(float(a), float(b)) for a, b in out if b - a >= 0.15]
+
+
+def guide_said(audio, model='small.en', prompt=None):
     """"""
+    if model not in _gw:
+        from faster_whisper import WhisperModel
+        _gw[model] = WhisperModel(model, device='cpu', compute_type='int8')
+    out = []
+    for a, b in utterances(audio):
+        x = np.concatenate([np.zeros(6400, 'f4'), audio[max(0, int((a - 0.15) * 16000)):int((b + 0.25) * 16000)], np.zeros(8000, 'f4')])
+        off = max(0.0, a - 0.15) - 0.4
+        segs, _ = _gw[model].transcribe(x, language='en', word_timestamps=True, initial_prompt=prompt, condition_on_previous_text=False, temperature=0.0)
+        ws = [[max(a, w.start + off), min(b, w.end + off), w.word.strip()] for s_ in segs for w in (s_.words or []) if w.start + off < b + 0.05]
+        out += [[round(t, 2), round(max(e, t + 0.05), 2), w] for t, e, w in ws]
+    return out
+
+
+def guide_timing(song, fo, files, d):
+    """Guide + Click з набору → guide.mjs (частини на годиннику партій, такт). Немає Guide чи мало підказок — None."""
     gs = sorted([f for f in files if is_guide(f)], key=len)[:1]
     if not gs: return None
     ck = [f for f in files if re.search(r'click', f, re.I)][:1]
@@ -235,11 +264,18 @@ def guide_timing(song, fo, files, d):
         if len(y) and float(np.max(np.abs(y))) >= 1e-3:
             beats = [round(float(t), 3) for t in librosa.onset.onset_detect(y=y, sr=16000, units='time', backtrack=False, pre_max=3, post_max=3, delta=0.2, wait=4)]
     meta = at.d1(f"SELECT json_extract(meta, '$.order') o, json_extract(meta, '$.bpm') b, json_extract(meta, '$.time') t FROM resources WHERE id = {int(song['id'])}")[0]
-    ws = [guide_words(audio, m, lang, prompt) for m, lang, prompt in [(os.environ.get('GUIDE_MODEL', 'small.en'), 'en', GUIDE_PROMPT), (os.environ.get('GUIDE_MODEL_ANY', 'small'), None, GUIDE_PROMPT_ANY)]]
-    inp = {'words': ws[0], 'words2': ws[1], 'beats': beats, 'dur': 0, 'body': song['body'], 'order': meta['o'] or '', 'bpm': meta['b'] or 0, 'time': meta['t'] or ''}
-    f = os.path.join(d, 'guide-in.json'); json.dump(inp, open(f, 'w'))
-    r = subprocess.run(['node', os.path.join(HERE, 'guide.mjs'), f], capture_output=True, text=True)
-    out = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {'error': (r.stderr or 'guide.mjs')[-200:]}
+    inp = {'beats': beats, 'dur': 0, 'body': song['body'], 'order': meta['o'] or '', 'bpm': meta['b'] or 0, 'time': meta['t'] or ''}
+
+    def marks(**words):
+        f = os.path.join(d, 'guide-in.json'); json.dump({**inp, **words}, open(f, 'w'))
+        r = subprocess.run(['node', os.path.join(HERE, 'guide.mjs'), f], capture_output=True, text=True)
+        return json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {'error': (r.stderr or 'guide.mjs')[-200:]}
+    # Спершу — кожна підказка окремо; не вийшло (Guide говорить без пауз) — цілим файлом
+    out = marks(words=guide_said(audio, os.environ.get('GUIDE_MODEL', 'small.en'), GUIDE_PROMPT))
+    if out.get('error') or out.get('matched', 0) < out.get('cues', 0) * 0.7:
+        ws = [guide_words(audio, m, lang, prompt) for m, lang, prompt in [(os.environ.get('GUIDE_MODEL', 'small.en'), 'en', GUIDE_PROMPT), (os.environ.get('GUIDE_MODEL_ANY', 'small'), None, GUIDE_PROMPT_ANY)]]
+        two = marks(words=ws[0], words2=ws[1])
+        if out.get('error') or not two.get('error') and two.get('matched', 0) > out.get('matched', 0): out = two
     if out.get('error'): log(f'   Guide: {out["error"]}'); return None
     log(f'   Guide: збіглось {out.get("matched")} з {out.get("cues")}')
     return out['timing']
@@ -255,7 +291,7 @@ def chord_key(ch):
 
 
 def sections_chords(body, names):
-    """"""
+    """Акорди кожної частини тексту за порядком частин розмітки (s): {номер: множина (основа, мінор)}."""
     secs, cur = [], None
     for line in (body or '').split('\n'):
         h = re.fullmatch(r'\s*\[([^\]]+)\]\s*', line)
@@ -266,7 +302,7 @@ def sections_chords(body, names):
             k = chord_key(c)
             if k: cur['ch'].add(k)
     out, j = {}, 0
-    for i, (n, _) in enumerate(names):
+    for i, (n, _) in enumerate(names):   # той самий порядок, що в розмітці; назви звіряємо, щоб не зсунутись
         while j < len(secs) and secs[j]['name'].strip() != str(n).strip() and n: j += 1
         if j < len(secs): out[i] = secs[j]['ch']; j += 1
     return out
@@ -281,6 +317,7 @@ def by_chords(timing, body):
     changed = 0
     for i, (t, si) in enumerate(m):
         if si < 0 or not sc.get(si): continue
+        # Лише копії в іншій тональності (спільних акордів менше третини): з тими самими акордами за звуком не розрізнити
         diff = lambda a, b: len(a & b) / max(1, len(a | b)) < 0.34
         same = [j for j in range(len(names)) if j != si and kind(j) == kind(si) and sc.get(j) and diff(sc[j], sc[si])]
         if not same: continue
@@ -295,8 +332,8 @@ def by_chords(timing, body):
     return changed
 
 
-VOCAL_CHORDS = {}
-VOCAL_WORDS = {}
+VOCAL_CHORDS = {}   # пісня → акорди тексту в часі (з останнього vocal_lines)
+VOCAL_WORDS = {}   # пісня → слова в такт (wa) з останнього vocal_lines
 
 
 def vocal_lines(song, d):
@@ -312,7 +349,7 @@ def vocal_lines(song, d):
         log(f'   рядки за вокалом: {len(ln)} · слів зіставлено {share:.0%}')
         if share < 0.35 or len(ln) < 4: return None
         if t.get('ct') and t.get('c'): VOCAL_CHORDS[song['id']] = t['c']
-        if t.get('wa'): VOCAL_WORDS[song['id']] = t['wa']
+        if t.get('wa'): VOCAL_WORDS[song['id']] = t['wa']   # слова в такт — окреме поле wa
         return ln
     except Exception as ex:
         log(f'   рядки за вокалом: {str(ex)[:160]}')
@@ -320,7 +357,7 @@ def vocal_lines(song, d):
 
 
 def lines_only(song):
-    """"""
+    """--lines: розмітка аналізатора під треки вже є — дописуємо лише початки рядків (ln), частини й акорди не чіпаємо."""
     d = os.path.join(at.WORK, f'studio-{song["id"]}'); os.makedirs(d, exist_ok=True)
     fo = at.folder_of(song)
     if not fo: return 'немає теки на Диску'
@@ -329,7 +366,7 @@ def lines_only(song):
     ln = vocal_lines(song, d)
     if not ln: return 'рядки не зіставились'
     if APPLY:
-        for k in song['keys']:
+        for k in song['keys']:   # лише в розмітку аналізатора (людську не чіпаємо)
             at.d1(f"UPDATE resources SET meta = json_set(meta, '$.timing.{k}.ln', json('{json.dumps(ln)}')) WHERE id = {int(song['id'])} AND json_extract(meta, '$.timing.{k}.src') = 'analyzer' AND COALESCE(json_extract(meta, '$.timing.{k}.lines'), '') != 'service'")
             ct = VOCAL_CHORDS.get(song['id'])
             if ct: at.d1(f"UPDATE resources SET meta = json_set(json_set(meta, '$.timing.{k}.c', json('{json.dumps(ct)}')), '$.timing.{k}.ct', 1) WHERE id = {int(song['id'])} AND json_extract(meta, '$.timing.{k}.src') = 'analyzer' AND COALESCE(json_extract(meta, '$.timing.{k}.lines'), '') != 'service'")
@@ -360,7 +397,7 @@ def process(song, artist):
         return None
     dur = prepare(fo, files, d)
     T = at.feats(at.load(os.path.join(d, 'source.wav')))
-    found, q = ([], '') if song.get('own') else search(song, dur, artist)
+    found, q = ([], '') if song.get('own') else search(song, dur, artist)   # розмітка під треками вже є (той самий запис, що відео) — нове відео не шукаємо
     pick = None
     for e in found:
         vp = os.path.join(d, f'yt-{e["id"]}')
@@ -373,8 +410,10 @@ def process(song, artist):
         log(f'   {e["id"]} «{e.get("title", "")[:60]}» {e["duration"]} с · впевненість {conf:.2f} · розбіжність {drift:.2f} с{" ✓" if off is not None else ""}')
         if off is not None: pick = (e, off); break
     if not pick and not song.get('own'): log(f'   студійного відео з тією самою версією немає (пошук: {q}) — розмітка лише під треки')
+    # Без Guide потрібен Gemini — якщо сьогодні його не можна, не робимо важкого аналізу даремно
     if not has_guide and (GEM_OFF or gemini_ok()): raise Stop(GEM_OFF or gemini_ok())
     e, off = pick or (None, 0.0)
+    # Аналіз самих треків
     run.step('beats.py', os.path.join(d, 'source.wav'), os.path.join(d, 'beats.json'))
     if os.path.exists(os.path.join(d, 'feats.npz')): os.remove(os.path.join(d, 'feats.npz'))
     run.step('chords.py', d)
@@ -383,7 +422,7 @@ def process(song, artist):
         timing['c'] = json.load(open(os.path.join(d, 'chords.json')))['c']
         n = by_chords(timing, song['body'])
         if n: log(f'   за акордами треку уточнено частин: {n}')
-        timing['parts'] = 'guide'
+        timing['parts'] = 'guide'   # звідки частини — видно на сторінці пісні
         log(f'   частини з Guide: {len(timing["m"])} міток')
         ln = vocal_lines(song, d)
         if ln: timing['ln'] = ln
@@ -395,16 +434,16 @@ def process(song, artist):
         en = ''
         words = json.load(open(os.path.join(d, 'words.json')))
         if sum(bool(re.search(r'[a-z]', w['text'], re.I)) for w in words) > len(words) / 2:
-            en = gemini_lyrics(d, song['original'] or song['title'])
+            en = gemini_lyrics(d, song['original'] or song['title'])   # англійські слова — лише для зіставлення частин з нашим текстом
         timing, rep = run.assemble(d, song['body'], en)
         timing['parts'] = 'ai' if en else 'sound'
         share = rep['matched'] / max(1, rep['words'])
         log(f'   частин {len(rep["passes"])} · слів зіставлено {rep["matched"]} з {rep["words"]} ({share:.0%}) · тон {rep["key"]} · темп {rep["bpm"]}')
         if len(timing.get('m', [])) < 3 or share < 0.35: return f'частини з текстом не зіставились ({share:.0%}) — не записуємо'
-    vt = at.shift_all(timing, lambda x: x - off)
+    vt = at.shift_all(timing, lambda x: x - off)   # те саме — на годинник студійного відео
     if APPLY:
         log('   треки:', run.api('/ext/song-analysis', {'song_id': song['id'], 'sources': song['keys'], 'timing': timing}))
-        for k in song['keys']:
+        for k in song['keys']:   # сервер поле clock не зберігає — точково, лише в розмітку аналізатора
             at.d1(f"UPDATE resources SET meta = json_set(meta, '$.timing.{k}.clock', 'stems') WHERE id = {int(song['id'])} AND json_extract(meta, '$.timing.{k}.src') = 'analyzer'")
         if e: log('   відео:', run.api('/ext/song-analysis', {'song_id': song['id'], 'sources': [e['id']], 'timing': vt, 'link': f'https://www.youtube.com/watch?v={e["id"]}'}))
     for f in os.listdir(d):
@@ -415,12 +454,12 @@ def process(song, artist):
 def main():
     ids = [int(x) for x in sys.argv[sys.argv.index('--ids') + 1].split(',')] if '--ids' in sys.argv else []
     songs = at.candidates(need_video=False, ids=ids)
-    skip = {int(x) for x in sys.argv[sys.argv.index('--skip') + 1].split(',') if x} if '--skip' in sys.argv else set()
+    skip = {int(x) for x in sys.argv[sys.argv.index('--skip') + 1].split(',') if x} if '--skip' in sys.argv else set()   # уже зроблені в перерваному проході
     songs = [x for x in songs if x['id'] not in skip]
-    if '--shard' in sys.argv:
+    if '--shard' in sys.argv:   # паралельні потоки: --shard 1/3 — кожна третя пісня, починаючи з першої
         i, n = map(int, sys.argv[sys.argv.index('--shard') + 1].split('/'))
         songs = songs[i - 1::n]
-    if '--lines' in sys.argv:
+    if '--lines' in sys.argv:   # початки рядків і акорди з тексту для пісень, де розмітка аналізатора під треками вже є, а рядків чи акордів з тексту немає
         rows = {r['id']: r for r in at.d1(f"SELECT id, body, json_extract(meta, '$.timing') t FROM resources WHERE id IN ({','.join(str(s['id']) for s in songs) or '0'})")}
         todo = []
         for s in songs:
@@ -445,6 +484,7 @@ def main():
         return
     log(f'пісень з треками без розмітки під треки: {len(songs)}')
     art = credits([s['id'] for s in songs]) if songs else {}
+    # Тексту пісні немає — частини не зіставити
     body = {r['id']: r['body'] for r in at.d1(f"SELECT id, body FROM resources WHERE id IN ({','.join(str(s['id']) for s in songs) or '0'})")}
     ok = 0
     for s in songs:

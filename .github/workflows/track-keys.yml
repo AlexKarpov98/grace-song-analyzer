@@ -11,7 +11,7 @@ permissions: { contents: read }
 jobs:
   keys:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - name: Квиток і адреса (не в журнал)
         run: |
@@ -36,3 +36,6 @@ jobs:
       - name: Доріжки в такт із фонограмою
         env: { GRACE_MINUTES: '30' }
         run: python scripts/song-analyze/autoalign.py > align.log 2>&1 || R=$?; grep '^Готово' align.log || true; exit ${R:-0}
+      - name: Паузи інструментів
+        env: { GRACE_MINUTES: '40' }
+        run: python scripts/song-analyze/plays.py > plays.log 2>&1 || R=$?; grep '^Готово' plays.log || true; exit ${R:-0}

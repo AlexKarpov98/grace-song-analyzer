@@ -5,16 +5,16 @@ import numpy as np
 import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import aligntracks as at
-import run
-from run import log
+import aligntracks as at  # noqa: E402
+import run  # noqa: E402
+from run import log  # noqa: E402
 
 WORK = os.path.join(os.environ.get('GRACE_WORK', os.path.expanduser('~/.grace-analyzer/work')), 'align')
 mmss = lambda t: f'{int(t // 60)}:{t % 60:04.1f}'
 
 
 def segments(wav):
-    """"""
+    """Відрізки, де співають (с): гучність вокалу в межах 22 дБ від гучних місць; дірки до 0,25 с — той самий відрізок."""
     y, sr = sf.read(wav, always_2d=True); y = y.mean(axis=1)
     h = int(sr * 0.02); n = len(y) // h
     db = 20 * np.log10(np.sqrt((y[:n * h].reshape(n, h) ** 2).mean(axis=1)) + 1e-6)
@@ -49,15 +49,15 @@ def vox(sid, d, a):
 
 
 def check(tm, segs, off):
-    """"""
-    S = np.array(segs) + off
+    """→ [(час рядка, частина, рядок, вердикт ok|silent|shift|joined, зсув)]"""
+    S = np.array(segs) + off   # у часі треку
     starts = S[:, 0]
     marks = sorted(x[0] for x in tm['m'] if x[1] >= 0)
     kar = sorted(x[0] for x in tm.get('l') or [])
     ln = sorted(tm['ln'])
     sung = []
     for t, si, li in ln:
-        if any(abs(t - a) < 0.05 for a in marks):
+        if any(abs(t - a) < 0.05 for a in marks):   # перший рядок проходу стоїть разом з міткою частини — спів пізніше: перше слово караоке
             s = next((k for k in kar if t - 0.3 <= k <= t + 4), t + 1.5)
         else: s = t + 0.5
         sung.append(s)
@@ -77,6 +77,7 @@ def check(tm, segs, off):
             near = min(free, key=lambda k: abs(starts[k] - s)) if free else None
             res[j][1:] = ['silent', float(starts[near] - s) if near is not None else 0.0]
         elif free:
+            # посеред співу, а поруч вільний початок фрази; найближчий після — частіше правда (рядок почуто зарано з підспівки чи відлуння)
             near = min(free, key=lambda k: abs(starts[k] - s))
             res[j][1:] = ['shift', float(starts[near] - s)] if abs(starts[near] - s) >= 1.0 else ['ok', float(starts[near] - s)]
         else: res[j][1] = 'joined'

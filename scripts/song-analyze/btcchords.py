@@ -1,3 +1,6 @@
+# Ймовірності акордів кадрами (BTC — Bi-directional Transformer for Chord recognition, Park et al., ISMIR 2019, MIT; код — btc/).
+# python btcchords.py <wav> <out.npz>: lp [25 × кадрів] — log-ймовірності (24 мажор/мінор + N), t — початок кадру (с), крок 0,093 с.
+# Ваги btc_model.pt (12 МБ) — у GRACE_MODELS/btc; немає — тягнемо архів репозиторію з github.com (raw.githubusercontent буває недоступний).
 import os, sys, io, zipfile, urllib.request
 import numpy as np, librosa, torch
 from btc.btc_model import BTC_model
@@ -5,11 +8,12 @@ from btc.btc_model import BTC_model
 HERE = os.path.dirname(os.path.abspath(__file__))
 MD = os.path.join(os.environ.get('GRACE_MODELS', os.path.join(HERE, 'models')), 'btc')
 W = os.path.join(MD, 'btc_model.pt')
-WV = os.path.join(MD, 'btc_model_large_voca.pt')
+WV = os.path.join(MD, 'btc_model_large_voca.pt')   # 170 акордів: септакорди, sus, dim, aug…
 CFG = dict(feature_size=144, timestep=108, num_chords=25, input_dropout=0.2, layer_dropout=0.2, attention_dropout=0.2, relu_dropout=0.2,
            num_layers=8, num_heads=4, hidden_size=128, total_key_depth=128, total_value_depth=128, filter_size=128, loss='ce', probs_out=False)
 SR, HOP, INST = 22050, 2048, 10.0
-STEP = INST / CFG['timestep']
+STEP = INST / CFG['timestep']     # 0,0926 с — так навчено (10 с на 108 кадрів)
+# Порядок класів BTC: C, Cm, C#, C#m … B, Bm, N
 NAMES = [n + q for n in ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] for q in ('', 'm')] + ['']
 
 
@@ -20,6 +24,7 @@ def weights(voca=False):
         with zipfile.ZipFile(io.BytesIO(z)) as f:
             open(W, 'wb').write(f.read('BTC-ISMIR19-master/test/btc_model.pt'))
             open(WV, 'wb').write(f.read('BTC-ISMIR19-master/test/btc_model_large_voca.pt'))
+    # Лише тензори й числа numpy — без виконання коду з файлу (weights_only)
     g = [(np._core.multiarray.scalar, 'numpy.core.multiarray.scalar'), np.dtype, type(np.dtype('float64'))]
     with torch.serialization.safe_globals(g):
         return torch.load(WV if voca else W, map_location='cpu', weights_only=True)
@@ -28,14 +33,15 @@ def weights(voca=False):
 def features(path):
     y, _ = librosa.load(path, sr=SR, mono=True)
     n = int(SR * INST); parts = []
-    for a in range(0, len(y), n):
+    for a in range(0, len(y), n):   # як у BTC: CQT кусками по 10 с
         seg = y[a:a + n]
         if len(seg) < HOP: break
         parts.append(librosa.cqt(seg, sr=SR, n_bins=144, bins_per_octave=24, hop_length=HOP))
     return np.log(np.abs(np.concatenate(parts, 1)) + 1e-6), len(y) / SR
 
 
-QUAL_MINOR = [1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0]
+# Велика модель: клас = корінь × 14 якостей + 168 X + 169 N; зводимо до мажор / мінор (сумою ймовірностей)
+QUAL_MINOR = [1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0]   # min maj dim aug min6 maj6 min7 minmaj7 maj7 7 dim7 hdim7 sus2 sus4
 
 
 def to_majmin(lp):

@@ -1,3 +1,5 @@
+# Акорди й тональність. python chords.py <тека аналізу> (там source.wav, beats.json і доріжки)
+# (85,8% часу на 6 піснях з розміткою Chordify; старий спосіб — 69%). Немає BTC чи GRACE_CHORDS=old — як раніше (хрома + бас + Вітербі в долях).
 import sys, json, os, numpy as np
 from chordlib import feats, decode, decode_btc, key_of
 d = sys.argv[1]

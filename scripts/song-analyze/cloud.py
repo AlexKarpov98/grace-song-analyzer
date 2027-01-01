@@ -1,7 +1,8 @@
+#!/usr/bin/env python3
 """"""
 import json, os, re, sqlite3, sys, time, urllib.request
 
-try: import site_env
+try: import site_env   # свої адреса й тека; у публічному коді файлу немає — лише змінні середовища
 except ImportError: pass
 APP = os.environ.get('GRACE_URL', '').rstrip('/')
 HDR = {'user-agent': 'grace-song-service', **({'x-grace-job': os.environ['GRACE_JOB']} if os.environ.get('GRACE_JOB') else {'x-grace-key': os.environ.get('GRACE_EXT_KEY', '')})}
@@ -37,7 +38,7 @@ def fetch(sid):
     for t in d['tracks']:
         save(t['src'], os.path.join(folder, os.path.basename(t['name'])))
     rd = os.path.join(WORK, f'svc-{sid}'); os.makedirs(rd, exist_ok=True)
-    if os.environ.get('GRACE_NO_RECS'): d['recs'] = []
+    if os.environ.get('GRACE_NO_RECS'): d['recs'] = []   # звірка акордів — лише за треками
     for r in d['recs']:
         save(r['src'], os.path.join(rd, f'rec-{r["id"]}.mp3'))
     log(f'«{d["title"]}»: треків {len(d["tracks"])} ({", ".join(t["name"] for t in d["tracks"])}), записів {len(d["recs"])} ({", ".join(r["kind"] + " " + r["date"] for r in d["recs"])})')
@@ -49,9 +50,9 @@ base_of = lambda: os.environ['GRACE_DB'] + '.base'
 
 
 def pull(sid):
-    """"""
+    """Пісня → $GRACE_DB, і поруч незмінна копія (.base) — з нею порівнює push."""
     d = json.loads(get(f'{APP}/ext/song-db/{sid}'))
-    if os.environ.get('GRACE_CHECK'):
+    if os.environ.get('GRACE_CHECK'):   # перевірка: підтверджену людиною теж розмітити (у застосунок нічого не піде)
         m = json.loads(d['song']['meta'] or '{}')
         for k in ('ok', 'hand', 'ready'): m.pop(k, None)
         d['song']['meta'] = json.dumps(m, ensure_ascii=False, separators=(',', ':'))
@@ -67,11 +68,12 @@ def pull(sid):
     if os.environ.get('GRACE_WORDS'): words_open()
 
 
+# service.py розставляє частини й рядки за записом співу, як завжди, а в застосунок ідуть лише вони
 SLIDES = ('m', 's', 'ln', 'l', 'wa', 'parts', 'lines', 'rec', 'v', 'at')
 
 
 def words_open():
-    """"""
+    """Робоча копія: розмітка людини — теж відправна точка (запустила сама людина), а текст і структура — закон: нових частин не додавати."""
     c = sqlite3.connect(os.environ['GRACE_DB'])
     m = json.loads(c.execute('SELECT meta FROM resources').fetchone()[0] or '{}')
     m.pop('ready', None); m['hand'] = m.get('hand') or 1
@@ -89,7 +91,7 @@ def words_open():
 
 
 def words_only(old, new):
-    """"""
+    """Стара розмітка з новими частинами й рядками; слова, які рухала людина (wd), лишаються, доки частини тексту ті самі."""
     if not old: return new
     out = {**{k: v for k, v in old.items() if k not in SLIDES}, **{k: new[k] for k in SLIDES if k in new}}
     if (old.get('s') or []) != (new.get('s') or []): out.pop('wd', None)
@@ -112,7 +114,7 @@ def changes():
     out = {'was': {'body': b0, **{k: was(f'$.{k}') for k in ('hand', 'ok', 'ready')}}}
     if b1 != b0: out['body'] = b1
     tm = {k: {'was': was(f'$.timing."{k}"'), 'now': t1[k]} for k in t1 if t1[k] != t0.get(k)}
-    if os.environ.get('GRACE_WORDS'):
+    if os.environ.get('GRACE_WORDS'):   # лише слайди: у розмітку, що вже є, — частини й рядки; текст, акорди й зсув записів — як були
         out.pop('body', None); d1 = d0
         tm = {k: {**v, 'now': words_only(t0.get(k), v['now'])} for k, v in tm.items() if (k in t0 or k == 'mt') and v['now'].get('lines') == 'service' and v['now'].get('ln') != (t0.get(k) or {}).get('ln')}
     if tm: out['timing'] = tm
@@ -146,12 +148,12 @@ def note(journal, text):
 
 
 def close(a, b, tol, same=lambda x, y: x[1:] == y[1:]):
-    """"""
+    """Скільки міток з a мають таку саму в b не далі ніж tol секунд."""
     return sum(any(abs(x[0] - y[0]) <= tol and same(x, y) for y in b) for x in a)
 
 
 def check(journal):
-    """"""
+    """Нова розмітка проти тієї, що в застосунку (зроблена на макбуці): частини ±0,5 с, рядки ±0,3 с, акорди ±0,15 с."""
     (b0, m0, _), (b1, m1, _) = state(base_of()), state(os.environ['GRACE_DB'])
     o, n = [(m.get('timing') or {}).get('mt') or {} for m in (m0, m1)]
     if o == n: return note(journal, '— аналіз нічого не змінив у розмітці — порівнювати нема чого')
@@ -160,7 +162,7 @@ def check(journal):
 
 
 def result(path):
-    """"""
+    """Підсумок пісні з журналу studio.py / service.py: (вдалось, причина)."""
     text = open(path, encoding='utf8', errors='replace').read() if os.path.exists(path) else ''
     lines = [re.sub(r'^\d+: ', '', l[9:].strip()) for l in text.splitlines() if re.match(r'^\d\d:\d\d:\d\d ', l)]
     res = [l for l in lines if re.match(r'^(✓|—) ', l) or l.startswith('чекає Gemini')]
@@ -171,7 +173,10 @@ def result(path):
 def done(sid, studio_log, service_log):
     ok, why = result(service_log)
     s_ok, s_why = result(studio_log)
+    # Частини під треки не вийшли — причина саме там (service.py тоді лише каже, що розмітки аналізатора немає)
+    # Звірка акордів вдалась — теж сказати, що змінилось (чи що все вже на місці)
     text = (re.sub(r'^✓ (записано: )?', '', why) if studio_log == service_log else '') if ok else (s_why if not s_ok and s_why and 'розмітки аналізатора' in why else why) or 'аналіз упав — журнал у GitHub Actions'
+    # Журнал GitHub публічний, тож подробиці невдачі — лише застосунку
     tail = '' if ok else '\n'.join(open(p, encoding='utf8', errors='replace').read()[-3000:] for p in dict.fromkeys((studio_log, service_log)) if os.path.exists(p))
     get(f'{APP}/ext/song-service-done/{sid}', {'ok': ok, 'note': text, **({'log': tail} if tail else {})})
     log('застосунок повідомлено:', 'готово' if ok else text)
@@ -179,7 +184,7 @@ def done(sid, studio_log, service_log):
 
 def stage(sid, name):
     try: get(f'{APP}/ext/song-service-stage/{sid}', {'stage': name})
-    except Exception as ex: log('крок не передано:', str(ex)[:100])
+    except Exception as ex: log('крок не передано:', str(ex)[:100])   # статус на екрані — не причина зупиняти аналіз
 
 
 if __name__ == '__main__':

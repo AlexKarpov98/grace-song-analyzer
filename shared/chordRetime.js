@@ -97,6 +97,18 @@ const ownFirst = (c, x, t0) => {
   const n = c[c.indexOf(x) + 1];
   return !!n && n[2] === 0 && String(n[1]).trim() === String(x[1]).trim() && n[0] < t0 + 0.7;
 };
+const PICKUP = 4;
+const isHand = (hc, t) => Array.isArray(hc) && hc.some((h) => Math.abs(Number(h) - t) < 0.03);
+function pickup(c, i, p, hc, prev = null, eq = same) {
+  const x = c[i];
+  if (!p?.toks?.length || !x || x[2] !== 0 || !(x[0] < p.t0 && x[0] >= p.t0 - PICKUP) || !eq(p.toks[0], x[1]) || !isHand(hc, x[0])) return false;
+  let j = i + 1;
+  while (c[j] && (!c[j][1] || /^x\d+$/i.test(c[j][1]) || c[j][0] >= p.t0 - 0.3 && !Number.isInteger(c[j][2]))) j++;
+  const n = c[j], alone = !prev?.length || !eq(prev[0], x[1]);
+  if (!n || n[0] >= p.t1 - 0.3) return p.toks.length === 1 || alone;
+  if (alone && n[2] === 0) return n[0] >= p.t0 + 0.7;
+  return n[0] >= p.t0 - 0.3 && n[2] > 0 && eq(p.toks[n[2]] ?? "", n[1]);
+}
 function retimeChords(M, meta, B, key) {
   const own = meta?.timing?.[key], rec = own && { ...own, c: unsqueeze(own) };
   if (!Array.isArray(own?.c) || !rec.c.length || !M.timingOf(meta, B, key)) return null;
@@ -106,7 +118,11 @@ function retimeChords(M, meta, B, key) {
     const j = x[2], b = rec.c[rec.c.indexOf(x) - 1];
     return !!p && Number.isInteger(j) && j > 0 && x[0] >= p.t1 - 0.3 && x[0] < p.t1 && same(p.toks[j] ?? "", x[1]) && b?.[2] === j - 1 && b[0] >= p.t0 - 0.3;
   };
-  const mine = (p, i = P.indexOf(p)) => rec.c.filter((x) => early(p, x) || tail(p, x) || !tail(P[i - 1], x) && x[0] >= p.t0 - 0.3 && x[0] < p.t1 - 0.3 && !(early(P[i + 1], x) && !same(p.toks[0] ?? "", x[1])));
+  const picked = /* @__PURE__ */ new Map();
+  P.forEach((p, i) => rec.c.forEach((x, k) => {
+    if (pickup(rec.c, k, p, rec.hc, P[i - 1]?.toks)) picked.set(x, i);
+  }));
+  const mine = (p, i = P.indexOf(p)) => rec.c.filter((x) => picked.has(x) ? picked.get(x) === i : early(p, x) || tail(p, x) || !tail(P[i - 1], x) && x[0] >= p.t0 - 0.3 && x[0] < p.t1 - 0.3 && !(early(P[i + 1], x) && !same(p.toks[0] ?? "", x[1])));
   const fits = (p, O) => {
     const got = /* @__PURE__ */ new Set();
     for (const x of O) if (x[1]) {
@@ -211,10 +227,12 @@ function timesFromSound(c, passes, found, guessed) {
 }
 const confirmed = (meta) => [meta?.ok, meta?.ready].some((x) => !!x && !x.stale);
 export {
+  PICKUP,
   chordHints,
   chordWords,
   confirmed,
   ownFirst,
+  pickup,
   retimeChords,
   timesFromSound,
   toksOf,

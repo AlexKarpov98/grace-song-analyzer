@@ -1,8 +1,15 @@
+#!/usr/bin/env python3
+# Auto й доріжки набору, міряє зсув Auto відносно їхньої суми і віддає результат (POST /ext/auto-align). Сервер записує delay_ms доріжкам
+# лише коли verdict = 'stable'.
+#   Удари: огинаюча початків нот (librosa onset_strength), спершу зсув по всій пісні (±40 с), далі відрізки по 20 с кожні 15 с —
+#   у кожному найкращий зсув біля загального (±0,6 с). Стабільний — коли ≥ 60% відрізків дають той самий зсув (±0,1 с) зі схожістю ≥ 0,3,
+#   гармонія (хрома) найкраще збігається на тому самому зсуві (±0,5 с) і так само в ≥ 60% відрізків (±0,3 с). Інакше — не записуємо (інша аранжування, інша тональність).
+# Запуск: GitHub Actions (track-keys.yml, після keys.py; квиток job) чи вручну: GRACE_KEY=<EXT_KEY> python3 autoalign.py
 import json, os, subprocess, time, urllib.request
 import numpy as np, librosa
 from scipy.signal import correlate
 
-try: import site_env
+try: import site_env   # свої адреса й тека; у публічному коді файлу немає — лише змінні середовища
 except ImportError: pass
 APP = os.environ.get('GRACE_APP', '').rstrip('/')
 HDR = {'user-agent': 'grace-auto-align'}
@@ -47,13 +54,15 @@ def local(ea, er, t0, W, guess, rng):
 def chroma_best(a, mix, L, roll=0):
     H = 512; fps = SR / H
     ca = librosa.feature.chroma_cqt(y=a, sr=SR, hop_length=H); cm = librosa.feature.chroma_cqt(y=mix, sr=SR, hop_length=H)
-    if roll: ca = np.roll(ca, roll, axis=0)
+    if roll: ca = np.roll(ca, roll, axis=0)   # Auto в іншому тоні — ноти Auto в тон треків
     def at(l):
         k = int(round(l * fps))
         A, B = (ca[:, k:], cm) if k >= 0 else (ca, cm[:, -k:])
         n = min(A.shape[1], B.shape[1]); A, B = A[:, :n], B[:, :n]
         return float((np.sum(A * B, 0) / (np.linalg.norm(A, axis=0) * np.linalg.norm(B, axis=0) + 1e-9)).mean())
     grid = {round(x, 2): at(x) for x in np.arange(L - 3, L + 3.01, 0.25)}
+    # По відрізках 20 с: де гармонія Auto найкраще лягає на доріжки (сітка ±8 с) — частка відрізків, що згодні з L (±0,3 с).
+    # (інша аранжування) — записаний зсув звучав гірше. Тож потрібна згода більшості відрізків, а не лише всієї пісні.
     ca_n = ca / (np.linalg.norm(ca, axis=0) + 1e-9); cm_n = cm / (np.linalg.norm(cm, axis=0) + 1e-9)
     def seg(l, t0, W=20):
         k = int(round(l * fps)); i0 = int(t0 * fps); i1 = i0 + int(W * fps); j0, j1 = i0 + k, i1 + k
@@ -104,6 +113,7 @@ def main():
         if not todo: print('Усе поміряно.'); break
         for it in todo:
             if time.time() > DEADLINE: break
+            # Збій мережі чи файлу — не записуємо (поміряємо наступної ночі), лише пропускаємо до кінця цього запуску
             try: res = measure(it)
             except Exception as e: print('  !', it['song_id'], it['auto']['name'], e, flush=True); failed.add(it['auto_id']); continue
             r = api('/ext/auto-align', {'auto_id': it['auto_id'], **res})

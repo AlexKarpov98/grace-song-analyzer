@@ -9,15 +9,16 @@ mixd = None
 for fid, dl, name in rows:
     if SKIP.search(PART.sub('(', name)): continue
     p = f'{D}/st/{fid}.mp3'
+    # у хмарі (song-service.yml) треки вже лежать у теці пісні під своїми назвами (cloud.py fetch); на Mac — з Диска за id
     loc = os.path.join(os.environ.get('CHORDFIT_TRACKS', ''), os.path.basename(name.strip())) if os.environ.get('CHORDFIT_TRACKS') else ''
     if loc and os.path.exists(loc): p = loc
     else:
-        for _ in range(3):
+        for _ in range(3):   # Диск часом не віддає файл з першого разу (нічна робота 24.12: 2 пісні з 6 рахувались без треку)
             if os.path.exists(p) and os.path.getsize(p) > 0: break
             subprocess.run(['rclone', 'backend', 'copyid', 'grace:', fid, p], capture_output=True, timeout=900)
-    if not os.path.exists(p): sys.exit(f'трек не завантажився: {name}')
+    if not os.path.exists(p): sys.exit(f'трек не завантажився: {name}')   # без нього звук інший — краще не рахувати зовсім
     y = librosa.load(p, sr=sr, mono=True)[0]
-    s = int(round(int(dl) / 1000 * sr))
+    s = int(round(int(dl) / 1000 * sr))   # час міксера = час файлу + delay
     y = y[-s:] if s < 0 else np.pad(y, (s, 0))
     mixd = y if mixd is None else (np.pad(mixd, (0, max(0, len(y) - len(mixd)))) + np.pad(y, (0, max(0, len(mixd) - len(y)))))
 mix = mixd

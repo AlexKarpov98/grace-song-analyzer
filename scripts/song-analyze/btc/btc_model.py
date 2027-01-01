@@ -18,19 +18,25 @@ class self_attention_block(nn.Module):
     def forward(self, inputs):
         x = inputs
 
+        # Layer Normalization
         x_norm = self.layer_norm_mha(x)
 
+        # Multi-head attention
         if self.attention_map is True:
             y, weights = self.multi_head_attention(x_norm, x_norm, x_norm)
         else:
             y = self.multi_head_attention(x_norm, x_norm, x_norm)
 
+        # Dropout and residual
         x = self.dropout(x + y)
 
+        # Layer Normalization
         x_norm = self.layer_norm_ffn(x)
 
+        # Positionwise Feedforward
         y = self.positionwise_convolution(x_norm)
 
+        # Dropout and residual
         y = self.dropout(x + y)
 
         if self.attention_map is True:
@@ -76,11 +82,15 @@ class bi_directional_self_attention(nn.Module):
     def forward(self, inputs):
         x, list = inputs
 
+        # Forward Self-attention Block
         encoder_outputs, weights = self.attn_block(x)
+        # Backward Self-attention Block
         reverse_outputs, reverse_weights = self.backward_attn_block(x)
+        # Concatenation and Fully-connected Layer
         outputs = torch.cat((encoder_outputs, reverse_outputs), dim=2)
         y = self.linear(outputs)
 
+        # Attention weights for Visualization
         self.weights_list = list
         self.weights_list.append(weights)
         self.weights_list.append(reverse_weights)
@@ -108,14 +118,19 @@ class bi_directional_self_attention_layers(nn.Module):
         self.input_dropout = nn.Dropout(input_dropout)
 
     def forward(self, inputs):
+        # Add input dropout
         x = self.input_dropout(inputs)
 
+        # Project to hidden size
         x = self.embedding_proj(x)
 
+        # Add timing signal
         x += self.timing_signal[:, :inputs.shape[1], :].type_as(inputs.data)
 
+        # A Stack of Bi-directional Self-attention Layers
         y, weights_list = self.self_attn_layers((x, []))
 
+        # Layer Normalization
         y = self.layer_norm(y)
         return y, weights_list
 
@@ -144,15 +159,19 @@ class BTC_model(nn.Module):
 
     def forward(self, x, labels):
         labels = labels.view(-1, self.timestep)
+        # Output of Bi-directional Self-attention Layers
         self_attn_output, weights_list = self.self_attn_layers(x)
 
+        # return logit values for CRF
         if self.probs_out is True:
             logits = self.output_layer(self_attn_output)
             return logits
 
+        # Output layer and Soft-max
         prediction,second = self.output_layer(self_attn_output)
         prediction = prediction.view(-1)
         second = second.view(-1)
 
+        # Loss Calculation
         loss = self.output_layer.loss(self_attn_output, labels)
         return prediction, loss, weights_list, second
