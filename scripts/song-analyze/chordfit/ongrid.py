@@ -29,6 +29,17 @@ def notes(x, a, b, lo, hi, over=0.0):
     return c / (c.max() + 1e-9), float(np.sqrt((s ** 2).mean()))
 
 
+def lowest(x, a, b):
+    """Низькі ноти одного інструмента відносно найгучнішої його ноти: [12], і гучність. Писк гітари без низу дає нулі."""
+    s = x[max(0, int(a * SR)):int(b * SR)]; c = np.zeros(12)
+    if len(s) < 800: return c, 0.0
+    X = np.abs(np.fft.rfft(s * np.hanning(len(s)), 1 << 15)); df = SR / (1 << 15); top = lambda m: X[int(440 * 2 ** ((m - 69) / 12) * .977 / df):int(440 * 2 ** ((m - 69) / 12) * 1.023 / df) + 1].max()
+    v = {m: top(m) for m in range(28, 85)}; mx = max(v.values()) + 1e-9
+    for m in range(29, 52):
+        if v[m] > .12 * mx and v[m] >= max(v[m - 1], v[m + 1]): c[m % 12] = max(c[m % 12], v[m] / mx)
+    return c, float(np.sqrt((s ** 2).mean()))
+
+
 def feats(har, bas, edge, keep=''):
     """Гармонія й бас на кожній долі (edge — межі доль): два [доля × 12] з сумою 1. keep — файл: ті самі долі вдруге не рахуємо."""
     if keep and os.path.exists(keep):
@@ -41,6 +52,13 @@ def feats(har, bas, edge, keep=''):
             for x in xs:
                 c, r = notes(x, a + .03, b, lo, hi, over)
                 if r > quiet: M[k] += c * min(1, r / .03)
+        if xs is bas:
+            # бас мовчить (вступ, тихий брідж) — низ бере ліва рука піаніно чи пад
+            for k, (a, b) in enumerate(zip(edge, edge[1:])):
+                if M[k].any(): continue
+                for x in har:
+                    c, r = lowest(x, a + .03, b)
+                    if r > quiet: M[k] += c * min(1, r / .03)
         out.append(M / np.maximum(1e-9, M.sum(1, keepdims=True)))
     if keep: np.savez(keep, e=edge, H=out[0], B=out[1])
     return out
@@ -120,24 +138,36 @@ def solve(P, S, names, edge, down, per):
     return at, pos, end
 
 
+CHORD = re.compile(r'\[[A-H][#b]?[^\]\s]*\]')
+
+
+def plain(raw):
+    """Рядки з акордами → (рядки без акордів, [[рядок, місце]…] кожного акорду)."""
+    tidy = lambda x: re.sub(r' +', ' ', CHORD.sub('', x)); out, at = [], []
+    for k, l in enumerate(raw):
+        out.append(tidy(l).strip()); at += [[k, len(tidy(l[:m.start()]).lstrip())] for m in CHORD.finditer(l)]
+    return out, at
+
+
 def retext(P, at, pos, edge, song):
-    """Акорди тексту — над складами, на яких їх беруть. song — {частина: рядки без акордів}; p['ws'] — час кожного слова проходу.
+    """Акорди тексту — над складами, на яких їх беруть. song — {частина: рядки, можна з акордами}; p['ws'] — час кожного слова проходу.
     Лише там, де час усіх слів відомий і проходи згодні: слово в різних проходах стоїть у такті однаково."""
     use = {}
-    for si, lines in song.items():
+    for si, raw in song.items():
+        lines, old = plain(raw)
         W = [w for l in lines for w in l.split() if re.search(r'\w', w)]
         ks = [k for k, p in enumerate(P) if str(p['si']) == si and pos[k] and pos[k][0] == 1 and len(p.get('ws') or []) == len(W)]
         if not W or not ks or len({tuple(pos[k][1]) for k in ks}) > 1: continue
         # склади слова — рівномірно; голосну чути на 0,07 с пізніше за початок слова
         runs = [([[a + .07 + (b - a) * j / n - edge[at[k]] for j in range(n)] for w, (a, b) in zip(W, P[k]['ws']) for n in [len(G.cuts(w))]],
                  [edge[at[k] + t] - edge[at[k]] for t in pos[k][1]]) for k in ks]
-        use[si] = (lines, runs, P[ks[0]]['toks'])
-    lag = G.behind([([t for w in r for t in w], c) for _, runs, _ in use.values() for r, c in runs]); out = {}
-    for si, (lines, runs, toks) in use.items():
+        use[si] = (lines, runs, P[ks[0]]['toks'], old)
+    lag = G.behind([([t for w in r for t in w], c) for _, runs, *_ in use.values() for r, c in runs]); out = {}
+    for si, (lines, runs, toks, old) in use.items():
         mid = [[float(np.median([r[i][j] for r, _ in runs])) for j in range(len(w))] for i, w in enumerate(runs[0][0])]
         if np.median([abs(r[i][0] - mid[i][0]) for r, _ in runs for i in range(len(mid))]) > .25: continue
         if any(b[0] < a[0] for a, b in zip(mid, mid[1:])): continue
-        new = G.onsyl(lines, mid, [[float(np.median([c[j] for _, c in runs])), ch] for j, ch in enumerate(toks)], lag)
+        new = G.onsyl(lines, mid, [[float(np.median([c[j] for _, c in runs])), ch] for j, ch in enumerate(toks)], lag, old)
         if new: out[si] = new
     return out
 

@@ -86,6 +86,29 @@ export function sungLines(body, names) {
   return i !== names.length ? [] : out.map(s => { while (s.lines.length && !s.lines.at(-1).trim()) s.lines.pop(); return s.lines.length && s.lines.every(l => /\p{L}/u.test(l.replace(CH, '')) && !/\|/.test(l)) ? s : null; });
 }
 export const bare = l => l.replace(CH, '').replace(/ +/g, ' ').trim();
+/** Коли в проході звучить перший акорд частини: мітка часто стоїть на першому слові, а воно буває й до акорду, і після. */
+export const firstChord = (c, t0) => c.filter(x => x[2] === 0 && x[1] && Math.abs(x[0] - t0) < 2.6).sort((a, b) => Math.abs(a[0] - t0) - Math.abs(b[0] - t0))[0]?.[0];
+/** Слова, яких немає в часі: прохід без них на екрані не світиться (пропущений повтор, текст дописали після розмітки). passes — { si, t0, t1, words, at }:
+ *  at — перший акорд проходу. Час беремо з повних проходів тієї самої частини: відступ від спільних слів, а немає жодного — від першого акорду.
+ *  → { wa, add: [[№ проходу, скільки додано]], miss: [[№ проходу, скільки бракує й досі]] } */
+export function fillWords(wa, passes) {
+  const mid = a => [...a].sort((x, y) => x - y)[a.length >> 1], add = [], miss = [], more = [];
+  const near = (w, p) => Math.max(p.t0 - w[0], w[0] - p.t1, 0);
+  const own = passes.map(() => new Map());
+  for (const w of wa) { let b = -1; passes.forEach((p, k) => { if (p.si === w[1] && near(w, p) < 2.5 && (b < 0 || near(w, p) < near(w, passes[b]))) b = k; }); if (b >= 0 && !own[b].has(w[2])) own[b].set(w[2], w); }
+  passes.forEach((p, k) => {
+    const lack = Array.from({ length: p.words || 0 }, (_, i) => i).filter(i => !own[k].has(i)); if (!lack.length) return;
+    const full = passes.map((_, q) => q).filter(q => q !== k && passes[q].si === p.si && own[q].size === p.words), got = [];
+    for (const i of lack) {
+      const ts = full.map(q => { const d = [...own[k]].map(([j, w]) => w[0] - own[q].get(j)[0]); return own[q].get(i)[0] + (d.length ? mid(d) : p.at - passes[q].at); }).filter(Number.isFinite);
+      if (ts.length) got.push([+mid(ts).toFixed(2), p.si, i, full.length ? own[full[0]].get(i)[3] : 0.3]);
+    }
+    // порядок слів мусить лишитись, інакше проходи співають по-різному — не вгадуємо
+    const all = [...own[k].values(), ...got].sort((a, b) => a[2] - b[2]), fine = all.every((w, i) => !i || w[0] > all[i - 1][0]);
+    if (got.length && fine) { more.push(...got); add.push([k, got.length]); } else miss.push([k, lack.length]);
+  });
+  return { wa: more.length ? [...wa, ...more].sort((a, b) => a[0] - b[0]) : wa, add, miss };
+}
 /** Ті самі рядки з акордами на нових місцях. */
 export function putLines(body, secs, text) {
   const raw = body.split('\n');

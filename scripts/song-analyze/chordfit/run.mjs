@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, sungLines, bare, putLines, share } from './rebuildlib.mjs';
+import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, sungLines, fillWords, firstChord, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -178,9 +178,15 @@ for (const id of ids) {
     // Мітки частин (за ними слайди) рухаємо лише в повному аналізі; «Перевірити підсвітку» й розмітку людини не чіпає
     if (!TIME && !m0.timing.mt.by && !m0.timing.mt.hc?.length) {
       const H = chordHints(M, meta, B1), files = st.map(x => { const own = TRACKS && path.join(TRACKS, path.basename(x[2])); return [own && fs.existsSync(own) ? own : `${D}/st/${x[0]}.mp3`, x[1], x[2], x[0]]; });
+      if (mt.wa?.length) {
+        const F = fillWords(mt.wa, H.passes.map(p => ({ ...p, at: firstChord(mt.c, p.t0) })));
+        mt.wa = F.wa;
+        for (const [k, n] of F.add) say(`   слова не світились: ${B1[H.passes[k].si].name}, прохід ${k + 1} — додано ${n} за іншими повторами`);
+        for (const [k, n] of F.miss) say(`   слова не світяться: ${B1[H.passes[k].si].name}, прохід ${k + 1} — бракує ${n}`);
+      }
       const WT = mt.wa?.length ? M.wordTrack(meta, M.timingOf(meta, B1, 'mt'), B1, 'mt').filter(w => w.exact) : [], secs = m0.hand ? [] : sungLines(body, B1.map(s => s.name)), song = {};
       for (const p of H.passes) { const ws = WT.filter(w => w.run === p.run && w.t >= p.t0 - 0.6 && w.t < p.t1 - 0.05).sort((a, b) => a.t - b.t); if (p.words && ws.length === p.words) p.ws = ws.map(w => [w.t, w.t + (w.dur || 0.3)]); }
-      secs.forEach((s, si) => { if (s) song[si] = s.lines.map(bare); });
+      secs.forEach((s, si) => { if (s) song[si] = s.lines; });
       fs.writeFileSync(`${D}/ongrid-in.json`, JSON.stringify({ passes: H.passes, c: mt.c, time: meta.time, bpm: meta.bpm, files, song }));
       try {
         sh(PY, ['-I', `${HERE}/ongrid.py`, D], env);

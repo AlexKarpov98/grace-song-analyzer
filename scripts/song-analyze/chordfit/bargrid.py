@@ -137,9 +137,13 @@ def behind(runs):
     return float(grid[int(np.argmin(cost))])
 
 
-def onsyl(lines, syl, chords, lag=.3):
+STAY = .12   # с: на стільки ближчим має бути інший склад, щоб акорд переїхав
+
+
+def onsyl(lines, syl, chords, lag=.3, was=()):
     """Акорди над складами: syl — час кожного складу кожного слова частини, chords — [[час, акорд]…], lag — відставання голосу. Усі акорди разом:
-    кожен до свого складу якнайближче, порядок той самий, два на одному складі — лише коли іншого місця немає; на витягнутому слові — після нього."""
+    кожен до свого складу якнайближче, порядок той самий, два на одному складі — лише коли іншого місця немає; на витягнутому слові — після нього.
+    was — де акорди стоять тепер [[рядок, місце]…]: коли два склади майже однаково близько, акорд лишається на своєму."""
     toks = [(li, m.start(), m.group(0)) for li, l in enumerate(lines) for m in re.finditer(r'\S+', l) if re.search(r'\w', m.group(0))]
     if len(toks) != len(syl) or not toks: return None
     spot = []   # (рядок, місце в рядку, час, чи після слова)
@@ -155,8 +159,9 @@ def onsyl(lines, syl, chords, lag=.3):
         d = x[2] - t - lag; d = -d if d < 0 else d * 1.15
         return min(d, 1.2) + .05 * d
     n = len(spot); best = None; back = []
-    for t, _ in chords:
+    for k, (t, _) in enumerate(chords):
         c = np.array([cost(t, x) for x in spot])
+        if len(was) == len(chords): c -= [STAY * (x[0] == was[k][0] and abs(x[1] - was[k][1]) <= 1) for x in spot]
         if best is None: best = c; back.append([-1] * n); continue
         now, b = [], []
         for j in range(n):
