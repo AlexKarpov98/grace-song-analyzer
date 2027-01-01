@@ -119,6 +119,23 @@ def listen(wa, words, em, off, align):
     return got
 
 
+def slowed(r, k, ears, heard=HEARD, limit=4.0):
+    """Прохід, який співають повільніше за решту повторів (останній приспів): {№ слова: зсув}. Доказ — два записи чують слово в ту саму мить
+    далі за FAR від мітки, і таких слів поруч щонайменше два з однаковим за знаком зсувом. Нечуті слова між ними йдуть за сусідами."""
+    d = {}
+    for i, w in enumerate(r):
+        t = [e[(k, w[2])][1] for e in ears if (k, w[2]) in e and e[(k, w[2])][0] >= heard]
+        if len(t) > 1 and max(t) - min(t) <= 0.2: d[i] = statistics.median(t) - w[0]
+    far = {i: x for i, x in d.items() if FAR < abs(x) < limit}
+    far = {i: x for i, x in far.items() if any(j != i and abs(j - i) <= 3 and x * y > 0 and abs(y - x) <= 0.1 + 0.35 * abs(j - i) for j, y in far.items())}
+    if len(far) < 2: return {}
+    known = sorted({**{i: x for i, x in d.items() if abs(x) <= FAR}, **far}.items()); out = {}
+    for (i, x), (j, y) in zip(known, known[1:]):
+        if i in far or j in far:
+            for n in range(i + 1, j): out[r[n][2]] = x + (y - x) * (n - i) / (j - i)
+    return {**out, **{r[i][2]: x for i, x in far.items()}}
+
+
 def settle(wa, ears, heard=HEARD):
     """Час слів за всіма свідками → (нові wa, скільки пересунуто)."""
     R = runs(wa); first = [r[0][0] for r in R]; rel = collections.defaultdict(list)
@@ -127,8 +144,9 @@ def settle(wa, ears, heard=HEARD):
             if p >= heard: rel[(R[k][0][1], w)].append((k, t - first[k]))
     out, moved = [], 0
     for k, r in enumerate(R):
-        row = []
+        row = []; slow = slowed(r, k, ears, heard)
         for w in r:
+            if w[2] in slow: row.append([w[0] + slow[w[2]], *w[1:]]); continue
             t = w[0]; every = [e[(k, w[2])] for e in ears if (k, w[2]) in e]; mine = [x for x in every if x[0] >= heard]
             # тихе на кожному записі, але почалося в ту саму мить на двох — час справжній (у певність не рахуємо)
             if not mine and len(every) > 1 and max(x[1] for x in every) - min(x[1] for x in every) <= TWIN and sum(x[0] for x in every) >= 1.2 * heard: mine = every
