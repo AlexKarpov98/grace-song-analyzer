@@ -151,6 +151,27 @@ def settle(wa, ears, heard=HEARD):
     return sorted(out, key=lambda x: x[0]), moved
 
 
+def held(wa, env, off, step=0.05, longest=8.0):
+    """Протяжне слово перед паузою: триває, доки голос справді звучить, а не доки його почуло розпізнавання → (нові wa, скільки подовжено).
+    env — гучність вокалу кроком step у часі запису. Лише подовжуємо, і не далі наступного слова."""
+    out = [list(w) for w in sorted(wa, key=lambda x: x[0])]; n = 0
+    at = lambda t: env[int((t - off) / step)] if 0 <= int((t - off) / step) < len(env) else 0.0
+    for i, w in enumerate(out):
+        if len(w) < 4: continue
+        hi = min(out[i + 1][0] if i + 1 < len(out) else 1e9, w[0] + longest); e = w[0] + w[3]
+        if hi - e < 0.6: continue
+        own = sorted(at(w[0] + step * k) for k in range(max(1, int(w[3] / step)))); thr = 0.3 * own[int(0.8 * (len(own) - 1))]
+        if thr <= 0: continue
+        quiet, t = 0.0, e
+        while t < hi and quiet < 0.25:   # коротше за чверть секунди — приголосний чи подих у слові
+            if at(t) > thr: e, quiet = t + step, 0.0
+            else: quiet += step
+            t += step
+        d = round(min(e, hi) - w[0], 2)
+        if d - w[3] > 0.4: w[3] = d; n += 1
+    return out, n
+
+
 def sure(wa, words, ears, heard=HEARD):
     """→ (% слів, які чути на своєму місці, [[частина, № слова]…] решти). Слово важить стільки, скільки в ньому літер; тихий повтор не страшний,
     якщо те саме слово чути в іншому повторі. Слова, яких немає в часі жодного разу, — не чути."""

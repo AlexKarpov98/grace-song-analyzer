@@ -528,6 +528,10 @@ def word_ears(song, d, wa, body, marks=()):
         if n or add: log(f'   слова на стиках частин: {n}, додано без часу: {add}')
         wa2, moved = wordsure.settle(wa, ears, h)
         if moved: ears = [wordsure.listen(wa2, words, *x) for x in src]   # пересунуті слова слухаємо ще раз на новому місці
+        vx = VOX.get('now') or {}
+        if vx.get('env'):
+            wa2, longer = wordsure.held(wa2, vx['env'], float(vx.get('off') or 0), ENV_HOP)
+            if longer: log(f'   протяжні слова: подовжено {longer}')
         pct, weak = wordsure.sure(wa2, words, ears, h)
         log(f'   слова: чути {pct}% за {len(ears)} записами, пересунуто {moved}, не чути {len(weak)}')
         return wa2, {'w': pct, 'nw': weak, **({'add': add} if add else {})}
