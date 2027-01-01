@@ -4,6 +4,7 @@
 //
 // Кроки (усе — у теці пісні, у базу пише лише останній, з --apply):
 //   1. пісня з бази: текст, meta, треки з Диска (tg_audio '-drive', зсув delay_ms) → b0.txt, m0.json, list.txt
+//   1б. barsheet.mjs — акорди, записані тактами над рядками, — по складах
 //   2. segs.py       — зміни акордів у звуці треків (хрома) → segs.json
 //   3. improve.mjs   — розмітка mt.c: кожен акорд — на свій знак тексту, запізнілий — на склад, де його співають, відсутній — додати
 //   4. passes.mjs → chordalign.py (BTC + beat_this: акорди тексту ↔ звук у кожному проході) → chordtext.mjs: акорд у тексті — над
@@ -18,6 +19,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
 import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, sungLines, bare, putLines, share } from './rebuildlib.mjs';
+import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
 import { retimeChords, timesFromSound } from '../../../shared/chordRetime.js';
@@ -105,7 +107,13 @@ for (const id of ids) {
     const rough = TIME ? retimeChords(M, m1, M.parseSong(b0), 'mt') : null;
     if (rough) m1.timing.mt.c = rough.c;
     const guessed = [...(m0.timing.mt.rt?.t || []), ...(rough?.t || []), ...first.ask];
-    fs.writeFileSync(`${D}/b.txt`, b0); fs.writeFileSync(`${D}/m.json`, JSON.stringify(m1));
+    // ── 1б. акорди записано тактами над рядками («Bb | | F/A | | Gm | | Eb») — розкладаємо по складах; далі — як усі
+    let b1 = b0;
+    if (!TIME && !m0.hand && !m0.timing.mt.by) {
+      const four = Number(/^\d+/.exec(m0.time || '')?.[0]) || 4, un = unfoldBars(M, m1, b0, m0.timing.mt.b || (m0.bpm ? (four * 60) / m0.bpm : 0));
+      if (un.names.length) { b1 = un.body; m1.timing.mt = un.meta.timing.mt; say(`   акорди тактами → над словами: ${un.names.join(', ')}`); }
+    }
+    fs.writeFileSync(`${D}/b.txt`, b1); fs.writeFileSync(`${D}/m.json`, JSON.stringify(m1));
     const env = TRACKS ? { CHORDFIT_TRACKS: TRACKS } : {};
     // ── 2–3. звук → розмітка mt.c
     say(`звук треків (${st.length})…`);
@@ -145,7 +153,7 @@ for (const id of ids) {
     }
     const pedal = () => { if (!TIME) return; const p = unpinPedal(mt.c, JSON.parse(fs.readFileSync(`${D}/segs.json`, 'utf8'))); mt.c = p.c; nt += p.moves.length; if (p.moves.length) say(`   за гармонією: ${p.moves.map(x => `${x[0]} ${x[1]}→${x[2]}`).join('; ')}`); };
     pedal();
-    let body = TIME ? b0 : pr.body, B1 = M.parseSong(body); const B0 = M.parseSong(b0);
+    let body = TIME ? b0 : pr.body, B1 = M.parseSong(body); const B0 = M.parseSong(b1);
     mt.s = partsList(mt, M.timingOf(meta, B1, 'mt')?.map || [], M.sheetPrints(B1));
     let re = null, loops = new Map(), grid = false;
     if (!m0.timing.mt.by && fs.existsSync(`${D}/btc.npz`)) {

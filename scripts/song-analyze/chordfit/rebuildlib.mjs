@@ -77,7 +77,8 @@ export function onGrid(mt, G) {
   return { c: G.c, m: [...G.m, ...(end ? [end] : [])] };
 }
 
-const HEAD = /^\s*\[([^\]]+)\]\s*$/, CH = /\[[A-H][#b]?[^\]\s]*\]/g;
+const HEAD = /^\s*\[([^\]]+)\]\s*$/;
+export const CH = /\[[A-H][#b]?[^\]\s]*\]/g;
 /** Рядки частин тексту для ongrid.py: [{ name, from, lines }] — частини з акордами рядками («| [A] | [D] |») чи без слів не чіпаємо. */
 export function sungLines(body, names) {
   const raw = body.split('\n'), out = []; let i = 0;
