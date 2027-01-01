@@ -28,6 +28,11 @@ ${subKey(x[0])}` : subKey(x[0]), [String(x[1]), x[2] || "o"]);
 }
 const enOf = (map, k, prev) => prev && map.get(`${prev}
 ${k}`) || map.get(k);
+function noShout(text) {
+  const s = String(text || "");
+  if (!/(\p{L})(?:-\1){2,}/iu.test(s)) return s;
+  return s.replace(/Glo+(?:-o+)+(?:,?\s*o+(?:-o+)+)*,?\s*(?:o-)*-?o*ria/gi, "Gloria").replace(/\(\s*(\p{L})(?:-\1){2,}\s*\)/giu, "").replace(/(?<![\p{L}-])o(?:-o){2,}(?![\p{L}-]),?/giu, "").replace(/(\p{L})(?:-\1){2,}/giu, "$1").replace(/\s{2,}/g, " ").replace(/[,\s]+$/, "").trim();
+}
 function slideEn(lines, map, before = "") {
   const all = [];
   let prev = subKey(before);
@@ -37,7 +42,7 @@ function slideEn(lines, map, before = "") {
     if (e && subKey(all[all.length - 1]?.[0]) !== subKey(e[0])) all.push(e);
   }
   const tail = (e, a) => e[1] === "o" && /^\p{Ll}/u.test(e[0]) && !!a && ` ${subKey(a[0])}`.endsWith(` ${subKey(e[0])}`);
-  const out = all.filter((e, i) => !tail(e, all[i - 1])).map((e) => e[0]);
+  const out = all.filter((e, i) => !tail(e, all[i - 1])).map((e) => noShout(e[0])).filter(Boolean);
   return out.length ? out : null;
 }
 function likeLine(a, b) {
@@ -168,6 +173,7 @@ export {
   enOf,
   enToSub,
   likeLine,
+  noShout,
   slideEn,
   subKey,
   subMap,
