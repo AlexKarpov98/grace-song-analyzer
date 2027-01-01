@@ -66,6 +66,32 @@ export function assemble(mt, H, R, evs, keep = () => false) {
   return { ...mt, m, c: c.filter((x, i) => i === c.length - 1 || c[i + 1][0] - x[0] >= 0.1), ...(mt.ln ? { ln } : {}), lost };
 }
 
+/**
+ * Час акордів за тактами (ongrid.py): береться, коли світиться помітно більше того, що звучить. Рядки й слова лишаються на своєму часі;
+ * кінець пісні — той самий. null — лишити, як було.
+ */
+export function onGrid(mt, G) {
+  if (!G?.c?.length || !(G.now >= G.was + 0.04) || G.now < 0.6) return null;
+  const end = mt.m.at(-1)?.[1] === -1 ? mt.m.at(-1) : null, last = G.m.at(-1)[0];
+  if (G.m.some((x, i) => i && x[0] <= G.m[i - 1][0]) || end && end[0] <= last) return null;
+  return { c: G.c, m: [...G.m, ...(end ? [end] : [])] };
+}
+
+const HEAD = /^\s*\[([^\]]+)\]\s*$/, CH = /\[[A-H][#b]?[^\]\s]*\]/g;
+/** Рядки частин тексту для ongrid.py: [{ name, from, lines }] — частини з акордами рядками («| [A] | [D] |») чи без слів не чіпаємо. */
+export function sungLines(body, names) {
+  const raw = body.split('\n'), out = []; let i = 0;
+  raw.forEach((l, k) => { if (i < names.length && HEAD.exec(l)?.[1].trim() === names[i]) { out.push({ from: k + 1, lines: [] }); i++; } else out.at(-1)?.lines.push(l); });
+  return i !== names.length ? [] : out.map(s => { while (s.lines.length && !s.lines.at(-1).trim()) s.lines.pop(); return s.lines.length && s.lines.every(l => /\p{L}/u.test(l.replace(CH, '')) && !/\|/.test(l)) ? s : null; });
+}
+export const bare = l => l.replace(CH, '').replace(/ +/g, ' ').trim();
+/** Ті самі рядки з акордами на нових місцях. */
+export function putLines(body, secs, text) {
+  const raw = body.split('\n');
+  for (const [si, ls] of Object.entries(text || {})) if (secs[si]?.lines.length === ls.length) ls.forEach((l, k) => { raw[secs[si].from + k] = l; });
+  return raw.join('\n');
+}
+
 /** Перебудова пісні й порівняння з наявною розміткою; у кожному проході лишається те, що краще. R — rebuild.json. */
 export function rebuildSong(M, meta, B, R, H = chordHints(M, meta, B)) {
   const mt = meta.timing.mt, track = x => { const m = { ...meta, timing: { ...meta.timing, mt: x } }; return M.chordTrack(m, M.timingOf(m, B, 'mt'), B, 'mt'); };

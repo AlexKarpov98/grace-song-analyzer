@@ -9,6 +9,7 @@
 //   4. passes.mjs → chordalign.py (BTC + beat_this: акорди тексту ↔ звук у кожному проході) → chordtext.mjs: акорд у тексті — над
 //   4б. rebuild.py  — стара розмітка гірша за звук: зібрати час акордів наново (сітка 16-х, ноти басу); береться лише коли суддя
 //      (rebuildlib.mjs: яку частку часу світиться той акорд, що звучить) бачить помітний виграш. Розмітку людини (mt.by) не перебудовуємо
+//   4г. ongrid.py (bargrid.py) — такти з кліка: акорди на долях, повтори частини слухаємо разом, межі частин — на такт; акорд — над складом, на якому його беруть
 //   1а, 4в. repeats.mjs — прохід, який на записі співають, а в розмітці його немає; акорди лише над першим рядком — колом на всю частину
 // Не чіпає: підтверджену розмітку (meta.ok; --ok — переслухати її, позначка ok.re), пісні без розмітки 'mt' чи без треків.
 // Нові акорди в програшах лише пропонує (журнал), не вписує. Час підсвітки за звуком не зсуває (на затверджених піснях 4 з 4 — проти слуху).
@@ -16,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, share } from './rebuildlib.mjs';
+import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, sungLines, bare, putLines, share } from './rebuildlib.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
 import { retimeChords, timesFromSound } from '../../../shared/chordRetime.js';
@@ -78,11 +79,12 @@ for (const id of ids) {
     if (!st.length) { say('— немає треків з Диска'); continue; }
     if (m0.ok && !OK) { say('— розмітку підтверджено людиною, не чіпаю'); continue; }
     if (m0.ready && !TIME) { say('— текст і акорди підтверджено людиною, не чіпаю'); continue; }
+    if (m0.timing.mt.src !== 'analyzer' && m0.timing.mt.src && !TIME && !OK) { say('— розмічено не аналізатором, не чіпаю'); continue; }
     fs.writeFileSync(`${D}/b0.txt`, b0); fs.writeFileSync(`${D}/m0.json`, JSON.stringify(m0));
     // звук рахуємо раз: ті самі треки (та сама тека) — беремо пораховане; інші треки чи зсуви — заново
     const list = st.map(x => `${x[0]} ${x[1]} ${x[2]}`).join('\n');
     if (!fs.existsSync(`${D}/list.txt`) || fs.readFileSync(`${D}/list.txt`, 'utf8') !== list) {
-      for (const f of ['segs.json', 'feat.npz', 'btc.npz', 'bassp.npz', 'beats.json']) fs.rmSync(`${D}/${f}`, { force: true });
+      for (const f of ['grid.npz', 'grid2.npz', 'segs.json', 'feat.npz', 'btc.npz', 'bassp.npz', 'beats.json']) fs.rmSync(`${D}/${f}`, { force: true });
       fs.writeFileSync(`${D}/list.txt`, list);
     }
     // ── 1а. проходи, які співають на записі служіння, а в розмітці їх немає (words.json — з service.py)
@@ -143,9 +145,9 @@ for (const id of ids) {
     }
     const pedal = () => { if (!TIME) return; const p = unpinPedal(mt.c, JSON.parse(fs.readFileSync(`${D}/segs.json`, 'utf8'))); mt.c = p.c; nt += p.moves.length; if (p.moves.length) say(`   за гармонією: ${p.moves.map(x => `${x[0]} ${x[1]}→${x[2]}`).join('; ')}`); };
     pedal();
-    const body = TIME ? b0 : pr.body, B0 = M.parseSong(b0), B1 = M.parseSong(body);
+    let body = TIME ? b0 : pr.body, B1 = M.parseSong(body); const B0 = M.parseSong(b0);
     mt.s = partsList(mt, M.timingOf(meta, B1, 'mt')?.map || [], M.sheetPrints(B1));
-    let re = null, loops = new Map();
+    let re = null, loops = new Map(), grid = false;
     if (!m0.timing.mt.by && fs.existsSync(`${D}/btc.npz`)) {
       const H = chordHints(M, meta, B1);
       if (H.passes.some(p => p.toks.length)) {
@@ -164,6 +166,27 @@ for (const id of ids) {
       }
     }
     if (re?.better) pedal();
+    // ── 4г. За тактами кліка: час акорду — доля, де його чути в усіх повторах частини, а не склад, над яким він стоїть у тексті.
+    // Мітки частин (за ними слайди) рухаємо лише в повному аналізі; «Перевірити підсвітку» й розмітку людини не чіпає
+    if (!TIME && !m0.timing.mt.by && !m0.timing.mt.hc?.length) {
+      const H = chordHints(M, meta, B1), files = st.map(x => { const own = TRACKS && path.join(TRACKS, path.basename(x[2])); return [own && fs.existsSync(own) ? own : `${D}/st/${x[0]}.mp3`, x[1], x[2], x[0]]; });
+      const WT = mt.wa?.length ? M.wordTrack(meta, M.timingOf(meta, B1, 'mt'), B1, 'mt').filter(w => w.exact) : [], secs = m0.hand ? [] : sungLines(body, B1.map(s => s.name)), song = {};
+      for (const p of H.passes) { const ws = WT.filter(w => w.run === p.run && w.t >= p.t0 - 0.6 && w.t < p.t1 - 0.05).sort((a, b) => a.t - b.t); if (p.words && ws.length === p.words) p.ws = ws.map(w => [w.t, w.t + (w.dur || 0.3)]); }
+      secs.forEach((s, si) => { if (s) song[si] = s.lines.map(bare); });
+      fs.writeFileSync(`${D}/ongrid-in.json`, JSON.stringify({ passes: H.passes, c: mt.c, time: meta.time, bpm: meta.bpm, files, song }));
+      try {
+        sh(PY, ['-I', `${HERE}/ongrid.py`, D], env);
+        const G = JSON.parse(fs.readFileSync(`${D}/ongrid.json`, 'utf8')), g = onGrid(mt, G), was = { c: mt.c, m: mt.m }, n = litOf(meta, B1);
+        say(`   за тактами: світиться те, що звучить — ${Math.round(G.was * 100)}% → ${Math.round(G.now * 100)}%${g ? '' : ' — лишаю, як було'}`);
+        for (const [si, l] of G.ask) say(`   у тексті інші акорди, ніж грають: ${B1[si].name} — чути ${l.join(' ')}`);
+        if (g) { Object.assign(mt, g); if (litOf(meta, B1) < n) Object.assign(mt, was); else {
+          grid = true;
+          const next = putLines(body, secs, G.text), B2 = M.parseSong(next);
+          if (next !== body && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && K(s) === K(B1[i]))) { body = next; B1 = B2; mt.s = M.sheetPrints(B1); say(`   акорди над складами, що звучать: частин ${Object.keys(G.text).length}`); }
+        } }
+      } catch (ex) { say('   за тактами:', String(ex.stderr || ex).trim().split('\n').pop()); }
+      fs.rmSync(`${D}/st`, { recursive: true, force: true });
+    }
     if (fs.existsSync(`${D}/low.json`) && (TIME || !mt.by)) {
       const own = mt.by ? () => null : sungEnd(mt), lt = lowTimes(mt, chordHints(M, meta, B1).passes, JSON.parse(fs.readFileSync(`${D}/low.json`, 'utf8')), own, held);
       const was = { c: mt.c, m: mt.m }, n = litOf(meta, B1); mt.c = lt.c; mt.m = lt.m;
@@ -174,7 +197,7 @@ for (const id of ids) {
     const extra = TIME ? notJustTime(m1.timing.mt, mt, mute) : '';
     if (extra) throw new Error(`змінилось би щось, крім часу акордів (${extra}), — не пишу`);
     // Після запобіжника вище: тут пропущений акорд додається — лише з тексту самої частини й лише в її межах
-    if (fs.existsSync(`${D}/btc.npz`) && !re?.better && (TIME || !mt.by)) {
+    if (fs.existsSync(`${D}/btc.npz`) && !re?.better && !grid && (TIME || !mt.by)) {
       const H = chordHints(M, meta, B1);
       if (H.passes.some(p => p.toks.length && (TIME || !p.words))) try {
         fs.writeFileSync(`${D}/rebuild-in.json`, JSON.stringify(H));
@@ -206,7 +229,7 @@ for (const id of ids) {
     if (TIME) nt = mt.c.filter(x => !m0t.c.some(y => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
     if (!changed && !m0t.rt && !TIME) { say('✓ змін немає — акорди вже на місці'); continue; }
     if (TIME && !nt && !heard && imp.skip.some(x => /погано збігається/.test(x))) { say('— звук погано збігається з розміткою, час акордів не перевірено'); continue; }
-    const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : 'змін немає — акорди вже на місці'), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && 'розмітка за звуком', re && 'час акордів зібрано наново за звуком', np && `пропущені проходи ${np}`, loops.size && 'кола акордів на всю частину'].filter(Boolean).join(', ');
+    const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : 'змін немає — акорди вже на місці'), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && 'розмітка за звуком', re && 'час акордів зібрано наново за звуком', grid && 'акорди на долях за кліком', np && `пропущені проходи ${np}`, loops.size && 'кола акордів на всю частину'].filter(Boolean).join(', ');
     let set = `json_set(meta, '$.timing.mt.c', json('${q(JSON.stringify(mt.c))}'), '$.timing.mt.m', json('${q(JSON.stringify(mt.m))}'), '$.timing.mt.s', json('${q(JSON.stringify(mt.s))}')${mt.ln && JSON.stringify(mt.ln) !== JSON.stringify(m0t.ln) ? `, '$.timing.mt.ln', json('${q(JSON.stringify(mt.ln))}')` : ''}`;
     if (m0.ok && !TIME) set += `, '$.ok.re', json('${q(JSON.stringify({ at: new Date().toISOString(), why: 'Акорди над складами за звуком треків: ' + what }))}')`;
     set += ')';

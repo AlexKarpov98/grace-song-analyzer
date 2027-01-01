@@ -71,7 +71,16 @@ def from_video(s):
     return None
 
 
+def paused():
+    """Пауза всіх нічних проходів — запис analyzer:pause у таблиці meta (причина). Немає зв'язку з базою — теж не починаємо: писати нікуди."""
+    import aligntracks as at
+    r = at.d1("SELECT value FROM meta WHERE key = 'analyzer:pause'")
+    return r[0]['value'] if r else ''
+
+
 def main():
+    why = '' if '--force' in sys.argv else paused()
+    if why: return print(f'нічний прохід на паузі: {why}', flush=True)
     st = json.load(open(STATE)) if os.path.exists(STATE) else {}
     since = st.get('last', '')
     started = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())
