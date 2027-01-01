@@ -79,11 +79,36 @@ export function onGrid(mt, G) {
 
 const HEAD = /^\s*\[([^\]]+)\]\s*$/;
 export const CH = /\[[A-H][#b]?[^\]\s]*\]/g;
-/** Рядки частин тексту для ongrid.py: [{ name, from, lines }] — частини з акордами рядками («| [A] | [D] |») чи без слів не чіпаємо. */
+const SUNG = l => /\p{L}/u.test(l.replace(CH, '')) && !/\|/.test(l);
+/** Акорди рядком тактів над словами («| [D] [G] | [D] |») → ті самі акорди в самих рядках, рівно по словах: точне місце знайде ongrid.py.
+ *  Рядок тактів без акордів («| | |») над словами — зайвий. Самі такти без слів (програш) — null. */
+export function inline(lines) {
+  if (lines.every(SUNG)) return lines;
+  if (!lines.some(SUNG) || lines.some(l => l.trim() && !SUNG(l) && /\p{L}/u.test(l.replace(CH, '')))) return null;
+  const out = []; let wait = [], group = [];
+  const flush = () => {
+    const at = group.flatMap(k => [...out[k].matchAll(/\S+/g)].map(m => [k, m.index])), put = wait.map((c, i) => [c, at[Math.floor(i * at.length / wait.length)]]);
+    for (const [c, [k, x]] of put.reverse()) out[k] = out[k].slice(0, x) + c + out[k].slice(x);
+    wait = []; group = [];
+  };
+  for (const l of lines) {
+    if (SUNG(l)) { group.push(out.length); out.push(l.trim()); continue; }
+    if (wait.length && group.length) flush(); else group = [];
+    wait.push(...(l.match(CH) || []));
+  }
+  if (wait.length && !group.length) return null;   // акорди після останнього рядка — не над словами
+  if (wait.length) flush();
+  return out;
+}
+/** Рядки частин тексту для ongrid.py: [{ from, n, lines }] — частини без слів не чіпаємо; n — скільки рядків було в тексті. */
 export function sungLines(body, names) {
   const raw = body.split('\n'), out = []; let i = 0;
   raw.forEach((l, k) => { if (i < names.length && HEAD.exec(l)?.[1].trim() === names[i]) { out.push({ from: k + 1, lines: [] }); i++; } else out.at(-1)?.lines.push(l); });
-  return i !== names.length ? [] : out.map(s => { while (s.lines.length && !s.lines.at(-1).trim()) s.lines.pop(); return s.lines.length && s.lines.every(l => /\p{L}/u.test(l.replace(CH, '')) && !/\|/.test(l)) ? s : null; });
+  return i !== names.length ? [] : out.map(s => {
+    while (s.lines.length && !s.lines.at(-1).trim()) s.lines.pop();
+    const n = s.lines.length, lines = n ? inline(s.lines) : null;
+    return lines?.length ? { from: s.from, n, lines } : null;
+  });
 }
 export const bare = l => l.replace(CH, '').replace(/ +/g, ' ').trim();
 /** Коли в проході звучить перший акорд частини: мітка часто стоїть на першому слові, а воно буває й до акорду, і після. */
@@ -112,7 +137,19 @@ export function fillWords(wa, passes) {
 /** Ті самі рядки з акордами на нових місцях. */
 export function putLines(body, secs, text) {
   const raw = body.split('\n');
-  for (const [si, ls] of Object.entries(text || {})) if (secs[si]?.lines.length === ls.length) ls.forEach((l, k) => { raw[secs[si].from + k] = l; });
+  for (const [si, ls] of Object.entries(text || {}).sort((a, b) => b[0] - a[0])) if (secs[si]?.lines.length === ls.length) raw.splice(secs[si].from, secs[si].n ?? ls.length, ...ls);
+  return raw.join('\n');
+}
+/** Програш чи вступ без акордів у тексті → рядки тактів, які чути в доріжках. names — частини по порядку, text — { № частини: рядки }. */
+export function putBare(body, names, text) {
+  const raw = body.split('\n'), at = []; let i = 0;
+  raw.forEach((l, k) => { if (i < names.length && HEAD.exec(l)?.[1].trim() === names[i]) { at.push(k); i++; } });
+  if (i !== names.length) return body;
+  for (const [si, ls] of Object.entries(text || {}).sort((a, b) => b[0] - a[0])) {
+    const a = at[si] + 1, b = at[+si + 1] ?? raw.length, own = raw.slice(a, b);
+    if (own.some(l => /[\p{L}\p{N}]/u.test(l))) continue;
+    raw.splice(a, b - a, ...ls, ...(b < raw.length ? [''] : []));
+  }
   return raw.join('\n');
 }
 

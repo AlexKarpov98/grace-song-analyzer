@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, sungLines, fillWords, firstChord, putLines, share } from './rebuildlib.mjs';
+import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -56,6 +56,7 @@ const heardWords = id => {
   return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && fs.existsSync(`${d}/${x}/words.json`)).map(x => JSON.parse(fs.readFileSync(`${d}/${x}/words.json`, 'utf8')).flatMap(s => s.w || []));
 };
 const W = s => M.sectionWords(s).map(w => w.text).join(' ');
+const inPart = (mt, t) => mt.m.findLast(x => x[0] <= t + 0.05)?.[1];
 const K = s => (s.lines || []).flatMap(l => l.filter(g => g.chord).map(g => g.chord)).join(' ');
 const sure = (m, B) => M.chordTrack(m, M.timingOf(m, B, 'mt'), B, 'mt').filter(e => e.sure).length;
 // Скільки різних акордів тексту світиться (той самий двічі в проході зі словами — не два: зайвий повтор не робить розмітку кращою)
@@ -156,6 +157,7 @@ for (const id of ids) {
     let body = TIME ? b0 : pr.body, B1 = M.parseSong(body); const B0 = M.parseSong(b1);
     mt.s = partsList(mt, M.timingOf(meta, B1, 'mt')?.map || [], M.sheetPrints(B1));
     let re = null, loops = new Map(), grid = false;
+    const added = new Set();
     if (!m0.timing.mt.by && fs.existsSync(`${D}/btc.npz`)) {
       const H = chordHints(M, meta, B1);
       if (H.passes.some(p => p.toks.length)) {
@@ -195,8 +197,13 @@ for (const id of ids) {
         for (const [si, l] of G.ask) say(`   у тексті інші акорди, ніж грають: ${B1[si].name} — чути ${l.join(' ')}`);
         if (g) { Object.assign(mt, g); if (litOf(meta, B1) < n) Object.assign(mt, was); else {
           grid = true;
-          const next = putLines(body, secs, G.text), B2 = M.parseSong(next);
-          if (next !== body && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && K(s) === K(B1[i]))) { body = next; B1 = B2; mt.s = M.sheetPrints(B1); say(`   акорди над складами, що звучать: частин ${Object.keys(G.text).length}`); }
+          // людина редагувала текст — акорди без місця в тексті не додаємо: світилось би те, чого на екрані нема
+          const add = m0.hand ? {} : G.bare || {}, next = putBare(putLines(body, secs, G.text), B1.map(s => s.name), add), B2 = M.parseSong(next);
+          const fits = B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && (K(s) === K(B1[i]) || (add[i] && !K(B1[i]))));
+          if (!fits || m0.hand) mt.c = mt.c.filter(x => !Object.keys(G.bare || {}).some(si => inPart(mt, x[0]) === +si));
+          for (const si of Object.keys(G.bare || {})) say(`   акорди частини, де їх не було: ${B1[si].name} — ${G.bare[si].join(' ')}${fits && add[si] ? '' : ' (лише підказка)'}`);
+          if (fits) for (const si of Object.keys(add)) added.add(+si);
+          if (next !== body && fits) { body = next; B1 = B2; mt.s = M.sheetPrints(B1); say(`   акорди над складами, що звучать: частин ${Object.keys(G.text).length}`); }
         } }
       } catch (ex) { say('   за тактами:', String(ex.stderr || ex).trim().split('\n').pop()); }
       fs.rmSync(`${D}/st`, { recursive: true, force: true });
@@ -206,7 +213,7 @@ for (const id of ids) {
       const was = { c: mt.c, m: mt.m }, n = litOf(meta, B1); mt.c = lt.c; mt.m = lt.m;
       if (litOf(meta, B1) < n) Object.assign(mt, was); else for (const x of lt.moves) say(`   за нижньою нотою: прохід ${x[0] + 1}, ${typeof x[1] === 'string' ? `${x[1]} ${x[2]}→${x[3]}` : `чути ${x[1]}% → ${x[2]}%`}`);
     }
-    if (B0.length !== B1.length || B0.some((s, i) => W(s) !== W(B1[i]) || K(s) !== K(B1[i]))) throw new Error('слова чи акорди тексту змінились — не пишу');
+    if (B0.length !== B1.length || B0.some((s, i) => W(s) !== W(B1[i]) || (K(s) !== K(B1[i]) && !(added.has(i) && !K(s))))) throw new Error('слова чи акорди тексту змінились — не пишу');
     const mute = new Set(M.timingOf(meta, B1, 'mt').marks.filter(x => x.si >= 0 && !M.sectionWords(B1[x.si]).length).map(x => x.old));
     const extra = TIME ? notJustTime(m1.timing.mt, mt, mute) : '';
     if (extra) throw new Error(`змінилось би щось, крім часу акордів (${extra}), — не пишу`);

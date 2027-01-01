@@ -11,3 +11,4 @@ safetensors
 huggingface_hub
 yt-dlp
 audio-separator[cpu]
+transformers

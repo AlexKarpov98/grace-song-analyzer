@@ -65,7 +65,7 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/torch
             ~/grace-models
-          key: models-v1-${{ inputs.mode == 'chords' && 'chords' || 'full' }}
+          key: models-v2-${{ inputs.mode == 'chords' && 'chords' || 'full' }}
       - name: Частини й акорди під доріжки
         if: ${{ inputs.mode == '' }}
         working-directory: scripts/song-analyze
@@ -80,7 +80,7 @@ jobs:
           python cloud.py stage "$SID" service > /dev/null 2>&1
           # «Розставити слайди»: спершу за структурою пісні (частини вже в часі), не вийшло — за розпізнаними словами
           if [ "$MODE" = words ] && python slides.py "$SID" >> "$LOG2" 2>&1; then :; else
-          python service.py --ids "$SID" --gate --cubase --truth --apply >> "$LOG2" 2>&1; fi
+          GRACE_EARS=$([ "$MODE" = words ] || echo 1) python service.py --ids "$SID" --gate --cubase --truth --apply >> "$LOG2" 2>&1; fi
           [ "$MODE" = check ] || python cloud.py push "$SID" "$LOG2" >> "$LOG2" 2>&1
       - name: Час акордів за звуком доріжок
         if: ${{ !cancelled() && env.GRACE_JOB != '' && inputs.mode != 'words' }}

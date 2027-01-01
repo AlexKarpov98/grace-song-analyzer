@@ -138,6 +138,30 @@ def solve(P, S, names, edge, down, per):
     return at, pos, end
 
 
+def unheard(P, at, S, per, end):
+    """Частини без акордів у тексті (вступ, програш): що там грають. Лише певно: усі проходи однакової довжини слухаємо разом, кожен
+    акорд помітно гучніший за інші, зміни — на долях 1 і 3. {частина: (скільки долей, [(доля, номер акорду)])}"""
+    out, by = {}, {}
+    for k, p in enumerate(P):
+        n = (at[k + 1] if k + 1 < len(P) else end) - at[k]
+        if p['si'] >= 0 and not p['toks'] and not p['words'] and n >= per: by.setdefault(p['si'], {}).setdefault(n, []).append(k)
+    for si, L in by.items():
+        n, ks = max(L.items(), key=lambda x: (len(x[1]), x[0])); R = np.mean([S[at[k]:at[k] + n] for k in ks], 0)
+        if (R.max(1) < .3).mean() > .2: continue   # тиша чи самі ударні
+        h = max(1, per // 2); Q = np.stack([R[i:i + h].mean(0) for i in range(0, n, h)]); seq = [(t * h, j) for t, j in G.listen(Q, .2)]
+        ok = []
+        for (a, j), b in zip(seq, [x[0] for x in seq[1:]] + [n]):
+            v = R[a:b].mean(0); ok.append(v[j] - max([v[i] for i in range(len(v)) if i != j], default=0) >= .05)
+        if all(ok): out[si] = (n, seq)
+    return out
+
+
+def bars(n, seq, names, per):
+    """[(доля, акорд)] → рядки «| [Bm] [G] | [D] |», по чотири такти; такт, де тримають попередній, — «/»."""
+    cell = [' '.join(f'[{names[j]}]' for t, j in seq if a <= t < a + per) or '/' for a in range(0, n, per)]
+    return ['| ' + ' | '.join(cell[i:i + 4]) + ' |' for i in range(0, len(cell), 4)]
+
+
 CHORD = re.compile(r'\[[A-H][#b]?[^\]\s]*\]')
 
 
@@ -194,12 +218,13 @@ def main(D):
     if b2 and b2['sure'] > b['sure']:
         b = b2; edge, down, per = beats(b); H, B = feats(har, bas, edge, f'{D}/grid2.npz'); S = G.emis(H, B, names, rot)
     if not clickbars.trust(b): sys.exit('перша доля такту непевна')
-    at, pos, end = solve(P, S, names, edge, down, per); T = lambda x: round(float(edge[min(x, len(edge) - 1)]), 2); c, m = [], []
+    at, pos, end = solve(P, S, names, edge, down, per); new = unheard(P, at, S, per, end); T = lambda x: round(float(edge[min(x, len(edge) - 1)]), 2); c, m = [], []
     for k, (p, a, f) in enumerate(zip(P, at, pos)):
         r, x = f or (1, []); n = ((at[k + 1] if k + 1 < len(P) else end) - a) // r
         # мітка частини — на її такт або на перше слово, якщо воно із затакту; повтор під тією самою міткою отримує свою
         m += [[round(min(T(a), p['first'] - .05) if p.get('first') and abs(T(a) - p['first']) < 1.2 * per * BT(edge) else T(a), 2) if not i else T(a + i * n), p['si']] for i in range(r if p['words'] else 1)]
         c += [[T(a + t), p['toks'][j % len(p['toks'])], j % len(p['toks'])] for j, t in enumerate(x)]
+        if p['si'] in new: c += [[T(a + t), names[j], i] for i, (t, j) in enumerate(new[p['si']][1]) if t < n]
     for x, y in zip(m, m[1:]): y[0] = max(y[0], round(x[0] + .3, 2))
     # акорди, яких у тексті частини немає, хоч їх чути (приспів записано самим D, а грають Bm G D): лише підказка в журнал
     ask = []
@@ -209,7 +234,8 @@ def main(D):
         n = sum(x[1] for x in ok)
         if n >= 2 * per and sum(x[0] * x[1] for x in ok) / n < .6: ask.append([si, max(hear, key=len)[:16]])
     was, n = G.heard([x[:2] for x in J['c']], S, edge, names); now, _ = G.heard(c, S, edge, names)
-    json.dump({'c': c, 'm': m, 'was': round(was, 3), 'now': round(now, 3), 'n': n, 'b': round(per * BT(edge), 3), 'shift': rot, 'ask': ask, 'text': retext(P, at, pos, edge, J.get('song') or {})}, open(f'{D}/ongrid.json', 'w'))
+    json.dump({'c': c, 'm': m, 'was': round(was, 3), 'now': round(now, 3), 'n': n, 'b': round(per * BT(edge), 3), 'shift': rot, 'ask': ask, 'text': retext(P, at, pos, edge, J.get('song') or {}),
+               'bare': {str(si): bars(n, q, names, per) for si, (n, q) in new.items()}}, open(f'{D}/ongrid.json', 'w'))
 
 
 if __name__ == '__main__': main(sys.argv[1])

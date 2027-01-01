@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """"""
-import json, os, re, sys, time
+import json, os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import aligntracks as at  # noqa: E402
@@ -387,7 +387,11 @@ def merge(song, own, cur, t, off, dur, gt=None, cues=(), kinds=(), W=(), body=''
         remap = POLISH_REMAP.pop(song['id'], None)
         l = [[x[0], remap.get(x[1], x[1]), *x[2:]] for x in l] if remap else l
         wa = [[x[0], remap.get(x[1], x[1]), *x[2:]] for x in wa] if remap else wa
-        new = {**cur, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 's': s2, 'm': m, 'ln': ln, 'l': l, 'wa': wa, 'c': c, **({'ct': 1} if tc else {}), 'parts': cur.get('parts') if guide and not TRUTH else 'service', 'lines': 'service', **({'v': VER} if VER else {}), **({'rec': dict(USED)} if USED else {})}
+        wa, sure = word_ears(song, d, wa, body2, m)
+        if sure and sure.pop('add', 0):
+            import wordsure
+            l, ln = wordsure.rows(l, ln, wa, song_lines(body2))
+        new = {**cur, 'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 's': s2, 'm': m, 'ln': ln, 'l': l, 'wa': wa, 'c': c, **({'ct': 1} if tc else {}), 'parts': cur.get('parts') if guide and not TRUTH else 'service', 'lines': 'service', **({'cf': {**(cur.get('cf') or {}), **sure}} if sure else {}), **({'v': VER} if VER else {}), **({'rec': dict(USED)} if USED else {})}
         q = lambda o: json.dumps(o, ensure_ascii=False).replace(chr(39), chr(39) * 2)
         for k in own:
             at.d1(f"UPDATE resources SET meta = json_set(meta, '$.timing.{k}', json('{q({**new, 'clock': (cur.get('clock') or 'stems')})}')) WHERE id = {int(song['id'])} AND json_extract(meta, '$.timing.{k}.src') = 'analyzer'")
@@ -472,6 +476,63 @@ def transpose(ch, d, text):
         if not m or studio.SEMI.get(m.group(1)) is None: return x
         return names[(studio.SEMI[m.group(1)] + d) % 12] + m.group(2)
     return '/'.join(one(x) for x in ch.split('/'))
+
+
+def second_ear(song, d):
+    """Ще один запис пісні — другий незалежний свідок для слів: лише голос та імовірності звуків, без розпізнавання. Раз на запис."""
+    main = os.path.basename(VOX.get('rd') or '')
+    have = [x for x in os.listdir(d) if re.fullmatch(r'r\d+', x) and x != main and os.path.exists(os.path.join(d, x, 'em.npz'))]
+    if have or not main: return
+    recs = at.d1(f"SELECT id, file_id, duration FROM tg_audio WHERE song_id = {int(song['id'])} AND channel = 'drive' AND kind IN ('service', 'rehearsal') AND COALESCE(delay_ms, 0) <> 0 AND id <> {int(main[1:])} ORDER BY rec_date DESC LIMIT 4")
+    import falign
+    for r in recs:
+        p, rd = os.path.join(d, f'rec-{r["id"]}.mp3'), os.path.join(d, f'r{r["id"]}'); os.makedirs(rd, exist_ok=True)
+        try:
+            if not os.path.exists(p): at.rcl(['backend', 'copyid', 'grace:', r['file_id'], p])
+            src = os.path.join(rd, 'source.wav')
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', p, '-ac', '2', '-ar', '44100', src], check=True)
+            run.step('sep.py', src, rd); falign.cached(rd); log(f'   другий запис для слів: {r["id"]}'); return
+        except Exception as ex: log(f'   другий запис {r["id"]}: {str(ex)[:120]}')
+
+
+def word_ears(song, d, wa, body, marks=()):
+    """Час слів і певність за всіма вже прослуханими записами пісні (em.npz у теках r<номер>) → (wa, {'w': %, 'nw': [[частина, слово]…]}).
+    Зсув інших записів — з міксера (delay_ms); запису без зсуву не слухаємо."""
+    if not wa: return wa, None
+    try:
+        import falign, wordsure
+        if os.environ.get('GRACE_EARS'): second_ear(song, d)
+        rds = [x for x in sorted(os.listdir(d)) if re.fullmatch(r'r\d+', x) and any(os.path.exists(os.path.join(d, x, f)) for f in ('em.npz', 'uk.npz', 'vocals.wav'))]
+        if not rds: return wa, None
+        ms = {int(r['id']): r for r in at.d1(f"SELECT id, channel, COALESCE(delay_ms, 0) ms FROM tg_audio WHERE song_id = {int(song['id'])} AND channel IN ('drive', '-drive')")}
+        tg = [int(k[2:]) for k in song.get('keys') or [] if re.fullmatch(r'tg\d+', k)]
+        base = next((int(ms[k]['ms']) for k in tg if k in ms and ms[k]['channel'] == '-drive'), 0)
+        uk = True   # український слух певніший: і поріг почутого вищий
+        words, src = [[w for l in sec for w in l] for sec in song_lines(body)], []
+        for x in rds:
+            i = int(x[1:]); own = os.path.basename(VOX.get('rd') or '') == x
+            if not own and not (ms.get(i) or {}).get('ms'): continue
+            off = float(VOX.get('off') or 0) if own else (int(ms[i]['ms']) - base) / 1000
+            rd = os.path.join(d, x); em = None
+            try:
+                import ukear
+                em = ukear.cached(rd)
+            except Exception as ex: log(f'   український слух: {str(ex)[:120]} — міряє багатомовний')
+            if em: src.append((em, off, lambda txt, a, b, em=em: ukear.align(txt, a, b, em))); continue
+            uk, em = False, falign.cached(rd)
+            if not em: continue
+            src.append((em, off, lambda txt, a, b, em=em: falign.align(None, txt, a, b, em)))
+        if not src: return wa, None
+        h = 0.3 if uk else wordsure.HEARD
+        wa, add = wordsure.fill(wa, words, marks, src, h); wa, n = wordsure.seams(wa, words, src, h); ears = [wordsure.listen(wa, words, *x) for x in src]
+        if n or add: log(f'   слова на стиках частин: {n}, додано без часу: {add}')
+        wa2, moved = wordsure.settle(wa, ears, h)
+        if moved: ears = [wordsure.listen(wa2, words, *x) for x in src]   # пересунуті слова слухаємо ще раз на новому місці
+        pct, weak = wordsure.sure(wa2, words, ears, h)
+        log(f'   слова: чути {pct}% за {len(ears)} записами, пересунуто {moved}, не чути {len(weak)}')
+        return wa2, {'w': pct, 'nw': weak, **({'add': add} if add else {})}
+    except Exception as ex:
+        log(f'   певність слів: {str(ex)[:160]}'); return wa, None
 
 
 def to_cubase(t, off):

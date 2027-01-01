@@ -1,0 +1,164 @@
+"""Чи звучить кожне слово там, де стоїть його мітка, і наскільки ми в цьому певні: за одним записом або кількома записами тієї самої пісні.
+Слова — wa: [[сек, частина, № слова, тривалість]…]; свідок — { (прохід, № слова): (певність 0…1, час) } одного запису в часі доріжок.
+Чути слово досить хоч в одному записі; далекий зсув — лише коли його підтверджує ще один запис або повтор тієї самої частини."""
+import collections, statistics
+
+HEARD = 0.2        # певність, від якої слово вважаємо почутим (falign)
+TWIN = 0.06
+NEAR, FAR = 0.12, 0.5   # ближче — не рухаємо; далі — потрібен другий доказ
+
+
+def runs(wa):
+    """Проходи частин: слова поспіль однієї частини, № слова лише росте."""
+    out = []
+    for w in sorted(wa, key=lambda x: x[0]):
+        if out and out[-1][-1][1] == w[1] and w[2] > out[-1][-1][2]: out[-1].append(w)
+        else: out.append([w])
+    return out
+
+
+def passes(wa):
+    """Проходи частин, навіть коли мітки сусідніх частин перемішались на стику: слово йде у свій ще відкритий прохід."""
+    out = []
+    for w in sorted(wa, key=lambda x: x[0]):
+        p = next((p for p in reversed(out[-2:]) if p[-1][1] == w[1] and p[-1][2] < w[2] and w[0] - p[-1][0] < 6), None)
+        if p and not (p is not out[-1] and out[-1][0][1] == w[1]): p.append(w)
+        else: out.append([w])
+    return out
+
+
+def rows(l, ln, wa, lines):
+    """Рядки слайдів за словами: рядок, чиї слова є в часі, а самого рядка немає, → додати. lines[частина] — [[слова рядка]…] → (l, ln)."""
+    l, ln = [list(x) for x in l or []], [list(x) for x in ln or []]
+    for p in passes(wa):
+        si = p[0][1]; at = {w[2]: w for w in p}; i = 0
+        for k, row in enumerate(lines[si] if si < len(lines) else []):
+            a, b = i, i + len(row); i = b; got = [at[j] for j in range(a, b) if j in at]
+            if a not in at or len(got) < 0.6 * max(1, b - a): continue
+            t, e = at[a][0], got[-1][0] + (got[-1][3] if len(got[-1]) > 3 else 0.3)
+            if l and not any(x[1] == si and x[2] == a and abs(x[0] - t) < 2.5 for x in l): l.append([t, si, a, round(e - t, 2), b])
+            if ln and not any(x[1] == si and x[2] == k and abs(x[0] - t) < 2.5 for x in ln): ln.append([t, si, k])
+    return sorted(l, key=lambda x: x[0]), sorted(ln, key=lambda x: x[0])
+
+
+def seams(wa, words, ears, heard=HEARD):
+    """Стик частин: нова починається раніше, ніж скінчилась попередня (затакт) → (нові wa, скільки стиків виправлено).
+    Кінець однієї й початок другої слухаємо одним рядком — порядок слів тоді сталий. ears — [(em, off, align)…]. Не чути — як було (може, співають разом)."""
+    out = [list(w) for w in sorted(wa, key=lambda x: x[0])]; P = passes(out); n = 0
+    for p, q in zip(P, P[1:]):
+        if q[0][0] > p[-1][0] + 1e-6: continue
+        row = [w for w in p if w[0] > q[0][0] - 2.5][-5:]; k = len(row); row = row + q[:4]
+        if not k or any(w[1] >= len(words) or w[2] >= len(words[w[1]]) for w in row): continue
+        txt = [words[w[1]][w[2]] for w in row]; a = min(w[0] for w in row) - 0.5; b = max(w[0] for w in row) + 1.2; best = None
+        for em, off, align in ears:
+            if a - off < 0: continue
+            r = align(txt, a - off, b - off) or []
+            if len(r) != len(row) or not all(r): continue
+            # обидва слова на стику мають бути чутні, не лише середнє
+            c = min(sum(x['p'] for x in r) / len(r), r[k - 1]['p'] + r[k]['p'])
+            if c >= heard and (best is None or c > best[0]): best = (c, [x['t'] + off for x in r])
+        if not best or any(y - x < 0.04 for x, y in zip(best[1], best[1][1:])): continue
+        t = best[1]; lo = [x for x in p if x not in row]; hi = q[4:]
+        if lo and t[0] <= lo[-1][0] or hi and t[-1] >= hi[0][0]: continue
+        for i, w in enumerate(row):
+            w[0] = round(t[i], 2)
+            if len(w) > 3 and i + 1 < len(row): w[3] = round(max(0.06, min(w[3], t[i + 1] - t[i])), 2)
+        n += 1
+    return sorted(out, key=lambda x: x[0]), n
+
+
+def fill(wa, words, marks, ears, heard=HEARD):
+    """Слова, які в цьому проході частини співають, а часу в них немає (розпізнавання їх пропустило) → (нові wa, скільки додано).
+    marks — [[сек, частина]…]; ears — [(em, off, align)…]. Увесь текст проходу слухаємо разом; додаємо лише чутні пропуски, що стають між відомими словами."""
+    out = [list(w) for w in sorted(wa, key=lambda x: x[0])]; add = []
+    M = sorted([m for m in marks], key=lambda m: m[0])
+    for k, m in enumerate(M):
+        si = m[1]
+        if si < 0 or si >= len(words) or not words[si]: continue
+        a, b = m[0], M[k + 1][0] if k + 1 < len(M) else m[0] + 60
+        have = {}
+        for w in out:
+            if w[1] == si and a - 1.5 <= w[0] < b + 0.5: have.setdefault(w[2], w)
+        miss = [i for i in range(len(words[si])) if i not in have]
+        if not miss or not have: continue
+        best = None
+        for em, off, align in ears:
+            if a - 0.7 - off < 0: continue
+            r = align(words[si], a - 0.7 - off, b + 0.5 - off) or []
+            if len(r) != len(words[si]) or not all(r): continue
+            known = [abs(r[i]['t'] + off - have[i][0]) for i in have]
+            # зіставлення, що не збігається з уже відомими словами, — не доказ
+            if sum(d <= 0.5 for d in known) < 0.6 * len(known): continue
+            c = sum(r[i]['p'] for i in miss) / len(miss)
+            if best is None or c > best[0]: best = (c, r, off)
+        if not best: continue
+        _, r, off = best; runs_ = []
+        for i in miss:
+            if runs_ and runs_[-1][-1] == i - 1: runs_[-1].append(i)
+            else: runs_.append([i])
+        for g in runs_:
+            t = [round(r[i]['t'] + off, 2) for i in g]
+            if sum(r[i]['p'] for i in g) / len(g) < heard: continue
+            lo = max([have[i][0] for i in have if i < g[0]], default=-1e9); hi = min([have[i][0] for i in have if i > g[-1]], default=1e9)
+            if t[0] <= lo or t[-1] >= hi: continue
+            nx = t[1:] + [min(hi, t[-1] + 0.6)]
+            add += [[x, si, i, round(max(0.06, min(1.5, y - x)), 2)] for x, i, y in zip(t, g, nx)]
+    return sorted(out + add, key=lambda x: x[0]), len(add)
+
+
+def listen(wa, words, em, off, align):
+    """Свідок з одного запису. words[частина] — слова; em — імовірності звуків (falign.cached); off — час треку мінус час запису."""
+    got = {}
+    for k, r in enumerate(runs(wa)):
+        txt = [words[w[1]][w[2]] if w[1] < len(words) and w[2] < len(words[w[1]]) else '' for w in r]
+        a, b = r[0][0] - 0.7 - off, r[-1][0] + (r[-1][3] if len(r[-1]) > 3 else 0.3) + 0.9 - off
+        if b <= 0.3: continue
+        # кожне слово — свій рядок: між словами може бути пауза чи вигук
+        for w, x in zip(r, align(txt, max(0.0, a), b) or []):
+            if x: got[(k, w[2])] = (x['p'], round(x['t'] + off, 3))
+    return got
+
+
+def settle(wa, ears, heard=HEARD):
+    """Час слів за всіма свідками → (нові wa, скільки пересунуто)."""
+    R = runs(wa); first = [r[0][0] for r in R]; rel = collections.defaultdict(list)
+    for e in ears:
+        for (k, w), (p, t) in e.items():
+            if p >= heard: rel[(R[k][0][1], w)].append((k, t - first[k]))
+    out, moved = [], 0
+    for k, r in enumerate(R):
+        row = []
+        for w in r:
+            t = w[0]; every = [e[(k, w[2])] for e in ears if (k, w[2]) in e]; mine = [x for x in every if x[0] >= heard]
+            # тихе на кожному записі, але почалося в ту саму мить на двох — час справжній (у певність не рахуємо)
+            if not mine and len(every) > 1 and max(x[1] for x in every) - min(x[1] for x in every) <= TWIN and sum(x[0] for x in every) >= 1.2 * heard: mine = every
+            if mine and not any(abs(x[1] - t) <= 0.2 for x in mine):   # хоч один запис згоден з міткою — лишаємо
+                new = statistics.median([x[1] for x in mine]) if max(x[1] for x in mine) - min(x[1] for x in mine) <= 0.35 else max(mine)[1]
+                d = new - t; reps = [x for q, x in rel[(w[1], w[2])] if q != k]
+                proof = sum(abs(x[1] - new) < 0.35 for x in mine) + sum(abs(x - (new - first[k])) < 0.35 for x in reps)
+                stay = sum(abs(x - (t - first[k])) < 0.35 for x in reps)
+                # перше слово частини зіставлення тягне на хвіст попередньої — раніше не рухаємо
+                if NEAR < abs(d) < 1.5 and not (w is r[0] and d < -0.3) and (abs(d) <= FAR or proof >= 2 and proof > stay): t = new
+            row.append([t, *w[1:]])
+        # зсув не має штовхати сусіда: зайшли за наступне слово чи перед попереднє — лишаємо, як було
+        for i in range(len(row)):
+            if abs(row[i][0] - r[i][0]) > 1e-6 and (i + 1 < len(row) and row[i][0] > row[i + 1][0] - 0.05 or i and row[i][0] < row[i - 1][0] + 0.05): row[i][0] = r[i][0]
+        for i in range(1, len(row)): row[i][0] = max(row[i][0], row[i - 1][0] + 0.06)
+        for i in range(len(row) - 1):
+            if len(row[i]) > 3: row[i][3] = round(max(0.06, min(row[i][3], row[i + 1][0] - row[i][0])), 2)
+        for w, x in zip(r, row): x[0] = round(x[0], 2); moved += abs(x[0] - w[0]) > NEAR
+        out += row
+    return sorted(out, key=lambda x: x[0]), moved
+
+
+def sure(wa, words, ears, heard=HEARD):
+    """→ (% слів, які чути на своєму місці, [[частина, № слова]…] решти). Слово важить стільки, скільки в ньому літер; тихий повтор не страшний,
+    якщо те саме слово чути в іншому повторі. Слова, яких немає в часі жодного разу, — не чути."""
+    R = runs(wa); best = {(si, i): 0.0 for si in {w[1] for w in wa} if si < len(words) for i in range(len(words[si])) if any(c.isalpha() for c in words[si][i])}
+    for e in ears:
+        for (k, w), (p, _) in e.items():
+            key = (R[k][0][1], w)
+            if key in best: best[key] = max(best[key], p)
+    n = lambda key: max(1, sum(c.isalpha() for c in words[key[0]][key[1]]))
+    tot = sum(map(n, best)) or 1
+    return round(100 * sum(n(k) for k, p in best.items() if p >= heard) / tot), [list(k) for k, p in sorted(best.items()) if p < heard]
