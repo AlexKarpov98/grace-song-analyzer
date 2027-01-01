@@ -7,8 +7,20 @@ import numpy as np
 SR, WIN = 8000, 0.25
 
 
+def soft(db, ref):
+    """Тиха гра: від 4 с поспіль до 26 дБ нижче звичайного й не згасає. Хвіст останньої ноти згасає — це вже пауза."""
+    low = (db <= ref - 16) & (db > max(ref - 26, -58)); out = np.zeros(len(db), bool); a = None
+    for i in range(len(db) + 1):
+        if i < len(db) and low[i]: a = i if a is None else a
+        elif a is not None:
+            q = db[a:i]; k = len(q) // 3
+            if len(q) * WIN >= 4 and np.median(q[-k:]) > np.median(q[:k]) - 6: out[a:i] = True
+            a = None
+    return out
+
+
 def runs(y, sr=SR):
-    """Уривки, де доріжка звучить: не тихіше ніж на 16 дБ за свою звичайну гучність. Майже німа доріжка (просочування, шум) — порожньо."""
+    """Уривки, де доріжка звучить: не тихіше ніж на 16 дБ за свою звичайну гучність, або тихіше, але рівно й довго (тихий куплет). Майже німа доріжка (просочування, шум) — порожньо."""
     n = int(sr * WIN); k = len(y) // n
     if not k: return []
     db = 20 * np.log10(np.sqrt((y[:k * n].reshape(k, n).astype(np.float64) ** 2).mean(1)) + 1e-6)
@@ -17,7 +29,7 @@ def runs(y, sr=SR):
     ref = np.percentile(loud, 90)
     if ref < -50: return []
     out = []
-    for i in np.flatnonzero(db > ref - 16):
+    for i in np.flatnonzero((db > ref - 16) | soft(db, ref)):
         a = i * WIN
         if out and a - out[-1][1] < 1: out[-1][1] = a + WIN   # між ударами — не пауза
         else: out.append([a, a + WIN])
