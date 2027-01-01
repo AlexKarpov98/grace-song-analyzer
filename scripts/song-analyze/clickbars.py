@@ -115,8 +115,23 @@ def bars(h, chords, time='', delay=0.0, bpm=0):
         while p['s'] and p['s'][-1][0] + (p['s'][-1][2] - .4) * p['s'][-1][1] > z['s'][0][0]:
             p['s'][-1][2] -= 1
             if not p['s'][-1][2]: p['s'].pop()
-    return {'s': [s for p in P for s in p['s']], 'sure': min(p['sure'] for p in P), 'lead': all(p['lead'] for p in P), 'on': round(sum(p['on'] * p['n'] for p in P) / w, 2),
+    S = [s for p in P for s in p['s']]; S = tail(np.array([x[0] + delay for x in h]), S, G[-1][0], L, G[-1][3])
+    return {'s': S, 'sure': min(p['sure'] for p in P), 'lead': all(p['lead'] for p in P), 'on': round(sum(p['on'] * p['n'] for p in P) / w, 2),
             'cuts': sum(1 for p in P for s in p['s'] if s[3] != n), 'bpm': round(q / sub, 2), 'sub': sub, 'parts': len(P)}
+
+
+def tail(t, s, a, L, end):
+    """Клік плавно сповільнюється в кінці: далі рівної сітки такти йдуть за самими ударами — кожні L ударів, доки між ними немає дірки."""
+    if not s or t[-1] - end < L * a * .9: return s
+    x = s[-1]; keep = max(1, min(x[2], int((end - x[0]) / x[1] + .02)))   # такти, що цілком на рівній сітці
+    j = int(np.argmin(np.abs(t - (x[0] + keep * x[1]))))
+    if abs(t[j] - (x[0] + keep * x[1])) > .2 * a or abs(x[1] - L * a) > .05: return s
+    out = s[:-1] + [[x[0], x[1], keep, x[3]]]
+    while j + L < len(t):
+        iv = np.diff(t[j:j + L + 1])
+        if iv.min() < .6 * a or iv.max() > 2 * a: break
+        out.append([round(float(t[j]), 3), round(float(t[j + L] - t[j]), 4), 1, x[3]]); j += L
+    return out if len(out) > len(s) else s
 
 
 def trust(b):
