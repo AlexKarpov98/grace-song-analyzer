@@ -189,3 +189,18 @@ def heard(c, S, t, names):
         if i < 0 or o[0] <= 0.2 or not other or S[k][j] - max(other) <= SOFT: continue
         n += 1; ok += key(cur[i][1]) == kn[j]
     return (ok / n if n else 0.0), n
+
+
+def landed(c, low):
+    """Share of chord changes with a new bass note right on them: c — [[s, chord]…], low(a, b) — bass notes between a and b
+    ([12], loudest = 1) or None when the bass is silent. Changes that keep the bass note and changes in silence do not count.
+    A busy bass plays many notes inside a chord, so "which chord sounds" is vague near the edge, but the new root still lands on the change.
+    → (share, how many changes were checked)."""
+    cur = [(x[0], parse(x[1])) for x in sorted(c) if parse(x[1])]; ok = n = 0
+    for (_, a), (t, b) in zip(cur, cur[1:]):
+        if a[2] == b[2]: continue
+        after = [q for q in (low(t + d, t + d + .26) for d in (.03, .16)) if q is not None]
+        if not after: continue
+        was = low(t - .28, t - .02); n += 1
+        ok += any(q[b[2]] >= .9 for q in after) and (was is None or was[b[2]] < .7)
+    return (ok / n if n else 0.0), n

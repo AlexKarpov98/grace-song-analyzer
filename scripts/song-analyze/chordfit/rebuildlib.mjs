@@ -71,7 +71,9 @@ export function assemble(mt, H, R, evs, keep = () => false) {
  * кінець пісні — той самий. null — лишити, як було.
  */
 export function onGrid(mt, G) {
-  if (!G?.c?.length || !(G.now >= G.was + 0.04) || G.now < 0.6) return null;
+  // hit — share of changes with a new bass note right on them, [before, after, how many]: decides when both timings light the sounding chord equally often
+  const bass = G?.hit?.[2] >= 8 && G.hit[1] >= G.hit[0] + 0.15 && G.now >= G.was - 0.02, worse = G?.hit?.[2] >= 8 && G.hit[1] < G.hit[0] - 0.15;
+  if (!G?.c?.length || !(bass || G.now >= G.was + 0.04 && !worse) || G.now < 0.6) return null;
   const end = mt.m.at(-1)?.[1] === -1 ? mt.m.at(-1) : null, last = G.m.at(-1)[0];
   if (G.m.some((x, i) => i && x[0] <= G.m[i - 1][0]) || end && end[0] <= last) return null;
   return { c: G.c, m: [...G.m, ...(end ? [end] : [])] };

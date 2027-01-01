@@ -40,6 +40,16 @@ def lowest(x, a, b):
     return c, float(np.sqrt((s ** 2).mean()))
 
 
+def lows(x, a, b):
+    """Bass notes between a and b: [12], loudest = 1, or None in silence. The third harmonic of a bass note sounds like its fifth — take it off."""
+    s = x[max(0, int(a * SR)):max(0, int(b * SR))]
+    if len(s) < 800 or np.sqrt((s ** 2).mean()) < .002: return None
+    X = np.abs(np.fft.rfft(s * np.hanning(len(s)), 1 << 15)); df = SR / (1 << 15); top = lambda m: X[int(440 * 2 ** ((m - 69) / 12) * .971 / df):int(440 * 2 ** ((m - 69) / 12) * 1.03 / df) + 1].max()
+    v = [top(m) for m in range(25, 56)]; c = np.zeros(12)
+    for k, y in enumerate(v): c[(25 + k) % 12] = max(c[(25 + k) % 12], y - (v[k - 19] if k >= 19 else 0))
+    return c / (c.max() + 1e-9)
+
+
 def feats(har, bas, edge, keep=''):
     """Гармонія й бас на кожній долі (edge — межі доль): два [доля × 12] з сумою 1. keep — файл: ті самі долі вдруге не рахуємо."""
     if keep and os.path.exists(keep):
@@ -234,7 +244,13 @@ def main(D):
         n = sum(x[1] for x in ok)
         if n >= 2 * per and sum(x[0] * x[1] for x in ok) / n < .6: ask.append([si, max(hear, key=len)[:16]])
     was, n = G.heard([x[:2] for x in J['c']], S, edge, names); now, _ = G.heard(c, S, edge, names)
-    json.dump({'c': c, 'm': m, 'was': round(was, 3), 'now': round(now, 3), 'n': n, 'b': round(per * BT(edge), 3), 'shift': rot, 'ask': ask, 'text': retext(P, at, pos, edge, J.get('song') or {}),
+    # bass notes right on the changes: settles it when "what sounds" scores both timings about the same
+    hit = [0.0, 0.0, 0]
+    if bas:
+        mix = np.zeros(max(map(len, bas)), np.float32)
+        for x in bas: mix[:len(x)] += x
+        low = lambda a, b: (lambda q: None if q is None else np.roll(q, -rot))(lows(mix, a, b)); h0, n0 = G.landed([x[:2] for x in J['c']], low); h1, n1 = G.landed([x[:2] for x in c], low); hit = [round(h0, 3), round(h1, 3), min(n0, n1)]
+    json.dump({'c': c, 'm': m, 'was': round(was, 3), 'now': round(now, 3), 'n': n, 'hit': hit, 'b': round(per * BT(edge), 3), 'shift': rot, 'ask': ask, 'text': retext(P, at, pos, edge, J.get('song') or {}),
                'bare': {str(si): bars(n, q, names, per) for si, (n, q) in new.items()}}, open(f'{D}/ongrid.json', 'w'))
 
 
