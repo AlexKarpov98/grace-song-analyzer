@@ -6,6 +6,8 @@ from scipy.signal import correlate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get('GRACE_REPO') or os.path.abspath(os.path.join(HERE, '..', '..'))
+if not os.environ.get('GRACE_REPO') and not os.path.exists(os.path.join(REPO, 'wrangler.toml')) and os.path.exists(os.path.join(REPO, '..', 'wrangler.toml')):
+    REPO = os.path.abspath(os.path.join(REPO, '..'))   # аналізатор — підмодуль застосунку: wrangler працює з теки застосунку
 sys.path.insert(0, HERE)
 WORK = os.path.join(os.environ.get('GRACE_WORK', os.path.join(HERE, 'work')), 'align')
 try: import site_env   # свої адреса й тека; у публічному коді файлу немає — лише змінні середовища

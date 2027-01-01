@@ -21,7 +21,9 @@ import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
 import { retimeChords, timesFromSound } from '../../../shared/chordRetime.js';
 
-const HERE = import.meta.dirname, ROOT = process.env.GRACE_REPO || path.resolve(HERE, '../../..');
+const HERE = import.meta.dirname, OWN = path.resolve(HERE, '../../..');
+// аналізатор — підмодуль застосунку: wrangler працює з теки застосунку
+const ROOT = process.env.GRACE_REPO || (!fs.existsSync(path.join(OWN, 'wrangler.toml')) && fs.existsSync(path.join(OWN, '../wrangler.toml')) ? path.resolve(OWN, '..') : OWN);
 const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
 const ids = String(arg('--ids') || '').split(',').map(Number).filter(Boolean);
 const APPLY = process.argv.includes('--apply'), TIME = process.argv.includes('--time-only'), OK = TIME || process.argv.includes('--ok');
