@@ -97,6 +97,12 @@ const ownFirst = (c, x, t0) => {
   const n = c[c.indexOf(x) + 1];
   return !!n && n[2] === 0 && String(n[1]).trim() === String(x[1]).trim() && n[0] < t0 + 0.7;
 };
+function ahead(c, x, p, eq = same) {
+  const d = p ? p.t0 - x[0] : 0;
+  if (!(d > 0 && d <= 2.5) || x[2] !== 0 || !eq(p.toks[0] ?? "", x[1]) || ownFirst(c, x, p.t0)) return false;
+  const n = d > 0.7 ? c[c.indexOf(x) + 1] : null;
+  return d <= 0.7 || !!n && n[2] === 1 && n[0] >= p.t0 - 0.3 && eq(p.toks[1] ?? "", n[1]);
+}
 const PICKUP = 4;
 const isHand = (hc, t) => Array.isArray(hc) && hc.some((h) => Math.abs(Number(h) - t) < 0.03);
 function pickup(c, i, p, hc, prev = null, eq = same) {
@@ -113,7 +119,7 @@ function retimeChords(M, meta, B, key) {
   const own = meta?.timing?.[key], rec = own && { ...own, c: unsqueeze(own) };
   if (!Array.isArray(own?.c) || !rec.c.length || !M.timingOf(meta, B, key)) return null;
   const P = chordHints(M, meta, B, key).passes;
-  const early = (p, x) => !!p && x[2] === 0 && x[0] >= p.t0 - 0.7 && x[0] < p.t0 - 0.3 && same(p.toks[0] ?? "", x[1]) && !ownFirst(rec.c, x, p.t0);
+  const early = (p, x) => !!p && x[0] < p.t0 - 0.3 && ahead(rec.c, x, p);
   const tail = (p, x) => {
     const j = x[2], b = rec.c[rec.c.indexOf(x) - 1];
     return !!p && Number.isInteger(j) && j > 0 && x[0] >= p.t1 - 0.3 && x[0] < p.t1 && same(p.toks[j] ?? "", x[1]) && b?.[2] === j - 1 && b[0] >= p.t0 - 0.3;
@@ -228,6 +234,7 @@ function timesFromSound(c, passes, found, guessed) {
 const confirmed = (meta) => [meta?.ok, meta?.ready].some((x) => !!x && !x.stale);
 export {
   PICKUP,
+  ahead,
   chordHints,
   chordWords,
   confirmed,
