@@ -122,7 +122,7 @@ def bars(h, chords, time='', delay=0.0, bpm=0):
 
 def tail(t, s, a, L, end):
     """Клік плавно сповільнюється в кінці: далі рівної сітки такти йдуть за самими ударами — кожні L ударів, доки між ними немає дірки."""
-    if not s or t[-1] - end < L * a * .9: return s
+    if not s or t[-1] - end < 1.5 * a: return s
     x = s[-1]; keep = max(1, min(x[2], int((end - x[0]) / x[1] + .02)))   # такти, що цілком на рівній сітці
     j = int(np.argmin(np.abs(t - (x[0] + keep * x[1]))))
     if abs(t[j] - (x[0] + keep * x[1])) > .2 * a or abs(x[1] - L * a) > .05: return s
