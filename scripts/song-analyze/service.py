@@ -534,7 +534,10 @@ def word_ears(song, d, wa, body, marks=()):
             if longer: log(f'   протяжні слова: подовжено {longer}')
         pct, weak = wordsure.sure(wa2, words, ears, h)
         log(f'   слова: чути {pct}% за {len(ears)} записами, пересунуто {moved}, не чути {len(weak)}')
-        return wa2, {'w': pct, 'nw': weak, **({'add': add} if add else {})}
+        odd = wordsure.unsung(wa2, words, ears, h)
+        notes = [f'«{words[si][k].strip(".,!?:;«»")}» не чути в жодному з {n} повторів — можливо, співають інше слово' for si, k, n in odd[:4]]
+        for x in notes: log(f'   {x}')
+        return wa2, {'w': pct, 'nw': weak, **({'n': notes} if notes else {}), **({'add': add} if add else {})}
     except Exception as ex:
         log(f'   певність слів: {str(ex)[:160]}'); return wa, None
 

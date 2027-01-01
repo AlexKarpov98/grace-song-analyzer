@@ -183,3 +183,18 @@ def sure(wa, words, ears, heard=HEARD):
     n = lambda key: max(1, sum(c.isalpha() for c in words[key[0]][key[1]]))
     tot = sum(map(n, best)) or 1
     return round(100 * sum(n(k) for k, p in best.items() if p >= heard) / tot), [list(k) for k, p in sorted(best.items()) if p < heard]
+
+
+def unsung(wa, words, ears, heard=HEARD, passes=3):
+    """Слова, яких не чути в ЖОДНОМУ з кількох проходів частини, хоч сусідні чути: майже завжди співають інше слово, ніж у тексті →
+    [[частина, № слова, проходів]…]. Один тихий прохід чи короткі «з», «й», «та» — не доказ."""
+    R = runs(wa); best = {}
+    for e in ears:
+        for (k, w), (p, _) in e.items(): best[(R[k][0][1], w, k)] = max(p, best.get((R[k][0][1], w, k), 0))
+    out = []
+    for si, w in sorted({(a, b) for a, b, _ in best}):
+        ps = [p for (a, b, _), p in best.items() if (a, b) == (si, w)]
+        near = [p for (a, b, _), p in best.items() if a == si and 0 < abs(b - w) <= 2]
+        if si < len(words) and w < len(words[si]) and len(ps) >= passes and max(ps) < heard and sum(c.isalpha() for c in words[si][w]) > 2 \
+           and near and sum(p >= heard for p in near) >= len(near) / 2: out.append([si, w, len(ps)])
+    return out
