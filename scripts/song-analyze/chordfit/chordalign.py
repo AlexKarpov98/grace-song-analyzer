@@ -59,21 +59,30 @@ else:
     if not tr: sys.exit('немає доріжок')
     n = max(len(y) for _, y in tr)
     harm, bass, drums = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
-    roles = []
+    roles, hue, kept = [], {}, {}
+    fq = np.fft.rfftfreq(2048, 2 / SR); on = (fq > 150) & (fq < 2000); CM = np.zeros((12, len(fq)), np.float32)
+    CM[np.round(librosa.hz_to_midi(fq[on])).astype(int) % 12, np.where(on)[0]] = 1
     for name, y in tr:
         y = np.pad(y, (0, n - len(y)))
         if np.sqrt(np.mean(y ** 2)) < 1e-4: roles.append([name, 'тиша']); continue
         if SKIPX.search(PART.sub('(', name)): roles.append([name, 'пропуск']); continue
         S = np.abs(librosa.stft(y[::2], n_fft=2048, hop_length=2048))   # уся доріжка, 11 кГц
-        e = S.sum(0); S = S[:, e > 0.1 * e.max()]                        # лише там, де грає
+        e = S.sum(0); full_ = S; S = S[:, e > 0.1 * e.max()]                        # лише там, де грає
         if S.shape[1] < 10: roles.append([name, 'тиша']); continue
         H, P = librosa.decompose.hpss(S)
         perc = float((P ** 2).sum() / max(1e-9, (H ** 2).sum() + (P ** 2).sum()))
         cen = float(np.median(librosa.feature.spectral_centroid(S=S, sr=SR / 2)))
         if NAMEX.search(name) or DRUMX.search(name) or perc > 0.55 and not BASSX.search(name): role = 'удари'; drums += y
         elif BASSX.search(name) or cen < 350: role = 'бас'; bass += y; harm += 0.5 * y
-        else: role = 'гармонія'; harm += y
+        else: role = 'гармонія'; kept[name] = y; hue[name] = (CM @ full_) * (e > 0.05 * np.percentile(e, 95))
         roles.append([name, role, round(perc, 2), round(cen)])
+    import ear
+    odd = ear.strangers(hue, 4096 / SR)
+    for name, y in kept.items():
+        if name not in odd: harm += y
+    for r in roles:
+        if r[0] in odd: r[1] = 'чужа'; print(f'чужа доріжка: {r[0]} — зсув {odd[r[0]][0]:+.1f} с, тон {odd[r[0]][1]:+d}')
+    kept = hue = None
     for f in os.listdir(f'{D}/st'): os.remove(f'{D}/st/{f}')   # лише копії з Диска; теку хмари не чіпаємо
 
 # ── долі й такти

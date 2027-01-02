@@ -230,10 +230,14 @@ def state(ch):
     return None if not p else (p[0], int((p[1][1] - p[0]) % 12 == 3), p[2])
 
 
-def tune(E, text, least=.1):
-    """На скільки півтонів доріжки вище за текст — лише коли це чути помітно краще за «однаково»."""
-    st = {state(c)[:2] for c in text if state(c)}
+def tune(E, text, c=(), mid=(), least=.1):
+    """На скільки півтонів доріжки вище за текст — лише коли це чути помітно краще за «однаково». Спершу — за акордами, які вже стоять у часі (c):
+    сусідні тональності мають майже ті самі акорди, і самого набору замало. Розмітка в часі не підходить у жодному тоні — за набором."""
+    st = {state(x)[:2] for x in text if state(x)}
     if not st: return 0
+    if len([x for x in c if state(x[1])]) >= 8:
+        v = [float(lit(c, E, mid, k).mean()) for k in range(12)]; k = int(np.argmax(v))
+        if v[k] >= .25: return k if v[k] > v[0] + least else 0
     v = [float(E[:, sorted(2 * ((r + k) % 12) + q for r, q in st)].max(1).mean()) for k in range(12)]; k = int(np.argmax(v))
     return k if v[k] > v[0] + least else 0
 
@@ -343,6 +347,33 @@ def blend(P, runs, new, old, take, e):
         if t < pre and (p.get('first') is None or pre <= p['first'] - .05): t = min(pre, lim[k])
         m.append(round(max(t, m[-1] + .3 if m else t), 2))
     return c, m
+
+
+def strangers(C, step, top=4.0):
+    """Доріжки не з цієї пісні-версії: звучать в іншому тоні чи на пів секунди й більше осторонь решти (старий мікс, інша редакція).
+    C — {назва: хрома 12×кадри, де мовчить — нулі}. → {назва: (зсув, с; тон)}; чужих не менше половини — невідомо, хто чужий: {}.
+    Майже однакові доріжки (три редакції одного міксу) мають один голос."""
+    def flat(x):
+        on = x.any(0); y = np.where(on, x - x.mean(0), 0); return y / np.maximum(np.sqrt((y ** 2).sum(0)), 1e-9), on
+    L = min((c.shape[1] for c in C.values()), default=0); C = {k: c[:, :L] / np.maximum(c[:, :L].sum(0), 1e-9) for k, c in C.items()}; out = {}; R = min(int(top / step), L // 2); same_ = {}
+    for k in C:
+        a, on = flat(C[k])
+        for q in same_:
+            b, om = flat(C[q])
+            if (on & om).sum() > .5 * max(on.sum(), om.sum()) and float((a * b).sum() / (on & om).sum()) > .85: same_[q].append(k); break
+        else: same_[k] = [k]
+    C = {k: C[k] for k in same_}; n0 = len(C)
+    while len(C) > 3:   # троє — ще не більшість
+        worst = None
+        for k in C:
+            (x, on), (o, _) = flat(C[k]), flat(sum(C[q] for q in C if q != k))
+            if on.mean() < .1: continue
+            g = np.array([[float((np.roll(o[:, max(0, -d):L - max(0, d)], t, 0) * x[:, max(0, d):L - max(0, -d)]).sum() / max(1, on[max(0, d):L - max(0, -d)].sum())) for t in range(12)] for d in range(-R, R + 1)])
+            d, t = np.unravel_index(int(g.argmax()), g.shape); lag = (d - R) * step; here = float(g[max(0, R - 1):R + 2, 0].max()); gain = float(g.max()) - here
+            if g.max() >= .35 and (abs(lag) >= .5 and gain > .1 or t and gain > .15) and (worst is None or gain > worst[0]): worst = gain, k, (round(float(lag), 1), int(t))
+        if not worst: break
+        out[worst[1]] = worst[2]; del C[worst[1]]
+    return {x: v for k, v in out.items() for x in same_[k]} if 2 * len(out) < n0 else {}
 
 
 def hearing(files):
@@ -524,7 +555,7 @@ def main(D):
     if not sure:
         p = first(E0, e, per, per // R[2], json.load(open(f'{D}/beats.json'))['downbeats']); d = np.arange(p, len(e) - 1, per); src += ', перша доля — за змінами'
         if p: e, d = e[p:], d - p; F = {k: v[p:] for k, v in F.items()}; E0 = E0[p:]
-    rot = tune(E0, text); voc = {2 * ((state(c)[0] + rot) % 12) + state(c)[1] for c in text if state(c)}
+    rot = tune(E0, text, J['c'], (e[:-1] + e[1:]) / 2); voc = {2 * ((state(c)[0] + rot) % 12) + state(c)[1] for c in text if state(c)}
     # початок кожного проходу — такт, найближчий до його мітки; кінець — початок наступного
     bar = float(e[per] - e[0])
     def begin(p):
