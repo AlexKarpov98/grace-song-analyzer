@@ -288,3 +288,10 @@ export function flatB(names) {
   return r.has('F') && ['Eb', 'Gm', 'Cm'].some(x => r.has(x));
 }
 export const toFlatB = ch => ch.replace(/(^|\/)B(?![b#])/g, '$1Bb');
+
+/** Номер акорду, якого в частині під його міткою немає (лишився від сусідньої), — геть: акорд світиться за назвою. n — скільки акордів у кожній частині */
+export const ownNo = (c, m, n) => c.map(x => {
+  if (x[2] == null) return x;
+  const k = m.findLastIndex(y => y[0] <= x[0] + 0.05), si = m[Math.max(0, k)]?.[1];
+  return si >= 0 && x[2] >= n[si] ? x.slice(0, 2) : x;
+});

@@ -297,19 +297,50 @@ def bars(n, seq, per):
 def sung(P, ks, runs, e, W, ears):
     """Час складів частини з записів: текст кладемо на літери, які чує модель (ukear), у кожному проході кожного запису. → [[час голосної кожного складу]…] від початку проходу"""
     import ukear
-    got = []
+    got = []; most = max((len(P[k].get('at') or {}) for k in ks), default=0); ks = [k for k in ks if len(P[k].get('at') or {}) >= .7 * most]   # уривок частини не тягне склади повного проходу
     for k in ks:
         a, b = float(e[runs[k][1]]), float(e[min(runs[k][2], len(e) - 1)]); f = P[k].get('first'); n = P[k + 1].get('first') if k + 1 < len(P) else None
         lo = (f - .5 if f > a + 3 else min(a - .9, f - .3)) if f is not None and a - 4 < f < b else a - .9; hi = b + .25 if n is None or n > b else max(a + 1, n - .05)
+        at = P[k].get('at') or {}; lit = sorted(at); some = [W[i] for i in lit] if len(W) > len(lit) >= max(3, .3 * len(W)) else W   # частину співають не всю — кладемо лише те, що звучить
+        ids = lit if some is not W else list(range(len(W)))
         for em, off in ears:
-            r = ukear.chars(W, lo - off, hi - off, em)
-            if not r or any(x is None for x in r) or float(np.mean([x[1] for x in r])) < .25: continue   # цей прохід співають інакше чи його не чути
+            r = ukear.chars(some, lo - off, hi - off, em)
+            if not r or any(x is None for x in r) or float(np.mean([x[1] for x in r])) < .25: r = None   # цей прохід співають інакше чи його не чути
+            far = [abs(x[0][0][1] + off - at[i]) > .4 for i, x in zip(ids, r) if i in at] if r else []
+            if len(at) >= .6 * len(ids) and (not r or np.mean(far) > .2): r = close(some, ids, at, em, off)   # літери розійшлись із часом слів, який звірено (на записі є чого в тексті немає)
+            if not r: continue
             row = []
-            for w, (ls, _) in zip(W, r):
+            for w, (ls, _) in zip(some, r):
                 c = G.cuts(w); v = [i for i, x in enumerate(w) if x in G.VOW] or [0]; v = v[:len(c)] + [v[-1]] * (len(c) - len(v))
                 row.append([max((x for x in ls if x[0] <= max(y, ls[0][0])), key=lambda x: x[0])[1] + off - a - .05 * (y > x0) for x0, y in zip(c, v)])
-            got.append(row)
-    return got
+            got.append(row if some is W else [dict(zip(lit, row)).get(i) for i in range(len(W))])
+    return [whole(W, got)] if any(x is None for r in got for x in r) else got
+
+
+def close(W, ids, at, em, off):
+    """Літери слів поруч із відомим часом слова: по кілька слів поспіль, кожен гурт — лише у своєму вікні. → як ukear.chars або None"""
+    import ukear
+    out = [None] * len(W); on = [j for j, i in enumerate(ids) if i in at]
+    for n in range(0, len(on), 3):
+        g = on[n:n + 3]; t = [at[ids[j]] for j in g]; b = at[ids[on[n + 3]]] if n + 3 < len(on) else t[-1] + 1.5; b = min(max(b, t[-1] + .3), t[-1] + 2.5); r = ukear.chars([W[j] for j in g], t[0] - .25 - off, b - off, em) or [None] * len(g)
+        for j, x, y, z in zip(g, r, t, t[1:] + [b]):
+            if x is None or abs(x[0][0][1] + off - y) > .4: m = max(1, len(W[j])); x = [[(q, y - off + min(z - y, 1.2) * .8 * q / m) for q in range(m)], .3]   # не чути — рівно до наступного слова
+            out[j] = x
+    if sum(x is not None for x in out) < len(out):                       # слово без часу — між сусідами
+        for j, x in enumerate(out):
+            if x is None: p = next((out[q][0][-1][1] for q in range(j - 1, -1, -1) if out[q]), None); n = next((out[q][0][0][1] for q in range(j + 1, len(out)) if out[q]), None); p = n - .4 if p is None else p; n = p + .6 if n is None else n; out[j] = [[(q, p + (n - p) * (q + 1) / (len(W[j]) + 1)) for q in range(max(1, len(W[j])))], .3]
+    return out
+
+
+def whole(W, rows):
+    """Проходи, у кожному з яких частини слів немає: слово — медіана там, де його співають; якого не співають ніде — між сусідами."""
+    o = [[float(np.median([r[i][j] for r in rows if r[i]])) for j in range(len(G.cuts(w)))] if any(r[i] for r in rows) else None for i, w in enumerate(W)]; on = [i for i, x in enumerate(o) if x]
+    for i, w in enumerate(W):
+        if o[i]: continue
+        a = max([x for x in on if x < i], default=None); b = min([x for x in on if x > i], default=None); n = len(G.cuts(w))
+        lo = o[a][-1] if a is not None else o[b][0] - .3 * (b + 1); hi = o[b][0] if b is not None else o[a][-1] + .3 * (len(W) - a); m = (b if b is not None else len(W)) - (a if a is not None else -1); q = i - (a if a is not None else -1)
+        o[i] = [lo + (hi - lo) * (q + j / n) / m for j in range(n)]
+    return o
 
 
 def even(ln, W, T):
@@ -328,7 +359,46 @@ def intro(seq, t, per):
     return (seq, []) if t < 1.25 * per or k < 2 else (seq[k:], bars(seq[k][0], seq[:k], per))
 
 
-def retext(P, runs, seqs, e, song, take, per, ears=()):
+def inword(P, ks, mid, c, base):
+    """Акорди частини в годиннику її слів: у кожному проході акорд стоїть десь між двома словами, які там світяться, — туди ж він лягає й між їхніми
+    складами (mid). Початок проходу й сталий крок для цього не потрібні: слова починають раніше чи пізніше, жива гра тягне. base — час акордів за сталим
+    кроком: лише для тих, яких ніде не видно. → [с…] (медіана проходів) або None"""
+    n = len(base); got = [[] for _ in range(n)]
+    for k in ks:
+        at = P[k].get('at') or {}; w = [(at[i], mid[i][0]) for i in sorted(at) if i < len(mid)]; w = [x for j, x in enumerate(w) if all(y[0] < x[0] for y in w[:j])]
+        if len(w) < max(2, .5 * len(mid)): continue
+        x, y = np.array(w).T
+        for z in c:
+            if len(z) > 2 and P[k]['t0'] - .35 <= z[0] < P[k]['t1'] - .05 and 0 <= z[2] < n: got[z[2]].append(float(np.interp(z[0], x, y)) + min(0, z[0] - x[0]) + max(0, z[0] - x[-1]))
+    on = [j for j, g in enumerate(got) if g]
+    if len(on) < max(1, .6 * n): return None
+    t = [float(np.median(g)) if g else None for g in got]; d = {j: t[j] - base[j] for j in on}
+    t = [x if x is not None else base[j] + float(np.interp(j, on, [d[q] for q in on])) for j, x in enumerate(t)]
+    return t if all(a < b + .05 for a, b in zip(t, t[1:])) else None
+
+
+def sits(lines, P, ks, c, skip=0):
+    """Частка акордів, які в проходах звучать саме тоді, коли співають слово під ними (чи тягнуть попереднє аж до нього). skip — акорди програшу перед текстом."""
+    at, n = [], 0
+    for l in lines:
+        w = [(m.start(), m.end()) for m in re.finditer(r'\S+', re.sub(r'\[[^\]]*\]', '', l)) if re.search(r'\w', re.sub(r'\[[^\]]*\]', '', l)[m.start():m.end()])]; x = 0
+        for m in re.finditer(r'\[[^\]]*\]|[^\[]+', l):
+            if m.group(0)[0] != '[': x += len(m.group(0)); continue
+            j = next((j for j, (_, b) in enumerate(w) if x < b), None); at.append((n + j, 0) if j is not None else (n + len(w) - 1, 1))
+        n += len(w)
+    ok = []
+    for k in ks:
+        t = P[k].get('at') or {}; on = sorted(t.values())
+        for z in c:
+            if len(z) < 3 or not P[k]['t0'] - .35 <= z[0] < P[k]['t1'] - .05 or not 0 <= z[2] - skip < len(at): continue
+            w, end = at[z[2] - skip]
+            if w not in t: continue
+            if end: ok.append(z[0] >= t[w] - .1); continue
+            nxt = next((y for y in on if y > t[w]), 1e9); ok.append((t.get(w - 1, -1e9) + .1 <= z[0] or 0 <= t[w] - z[0] <= .2) and z[0] <= min(nxt, t[w] + 1.2) + .3)
+    return float(np.mean(ok)) if ok else 0.
+
+
+def retext(P, runs, seqs, e, song, take, per, ears=(), c=()):
     """Почуті акорди — над складами, які звучать під них (час слів — медіана всіх проходів); частина без слів — рядками тактів."""
     from ongrid import plain
     out, use = {}, {}
@@ -352,6 +422,10 @@ def retext(P, runs, seqs, e, song, take, per, ears=()):
         for x, y in zip(mid, mid[1:]): y[:] = [max(v, x[-1] + .01) for v in y]
         q, row = intro(seqs[si], mid[0][0] / u if key else 0, per)
         new = G.onsyl(ln, mid, [[t * u, n] for t, n in q], lag if key == 'ws' else 0)
+        ks = [k for k, p in enumerate(P) if p['si'] == si and runs[k][2] > runs[k][1]]; own = inword(P, ks, mid, c, [t * u for t, _ in seqs[si]]) if c and new else None; skip = len(seqs[si]) - len(q)
+        if own:
+            alt = G.onsyl(ln, mid, [[t, n] for t, (_, n) in zip(own[skip:], q)], 0)
+            if alt and sits(alt, P, ks, c, skip) > sits(new, P, ks, c, skip) + .01: new = alt
         if new: out[si] = row + new
     return out
 
@@ -561,6 +635,7 @@ def started(P, wa):
     for p in P:
         t = [w[0] for w in wa if w[1] == p['si'] and p['t0'] - .7 <= w[0] < p['t1'] - .05]
         if t: p['first'] = min(t)
+        p['at'] = {w[2]: w[0] for w in sorted(wa, key=lambda x: -x[0]) if w[1] == p['si'] and p['t0'] - .7 <= w[0] < p['t1'] - .05}   # слово → коли його співають
 
 
 def twice(J, least=4, most=.6):
@@ -623,6 +698,67 @@ def skipped(J, src, near=.4, sure=.75, heard=.35):
     wa.sort(key=lambda x: x[0]); return new
 
 
+def lay(wa, song, W, em, off, end, gap=8., sure=.45, one=.6, P=()):
+    """Слова, яких у розмітці бракує довше за gap секунд чи які стоять урозкид (кінець частини, за ним — середина), — за картою рядків запису (ukear.sing).
+    Проходи, де слова йдуть по порядку, не чіпаємо; уривок, менший за половину частини, не перебиває іншої частини (P — проходи розмітки), і менше слів, ніж
+    стояло, не ставимо. → (слова, [проходи: [слово…]…], слова, що стояли не на місці)"""
+    import ukear
+    lines, part, base = [], [], []; runs = []
+    for si in sorted(song, key=int):
+        n = 0
+        for l in song[si]:
+            ws = [w for w in re.sub(r'\[[^\]]*\]', '', l).split() if re.search(r'\w', w)]
+            if ws and not l.strip().startswith('|'): lines.append(ws); part.append(int(si)); base.append(n); n += len(ws)
+        if n != len(W[int(si)]) and W[int(si)]: return wa, [], []
+    for w in sorted(wa, key=lambda x: x[0]):
+        r = runs[-1] if runs else None
+        if r and r[-1][1] == w[1] and w[2] >= r[-1][2] and w[0] - r[-1][0] < gap:
+            if w[2] != r[-1][2]: r.append(w)
+        else: runs.append([w])
+    good = [r for r in runs if len(r) >= min(12, .5 * len(W[r[0][1]]))]; kept = sorted((w for r in good for w in r), key=lambda x: x[0]); loose = [w for r in runs if not any(r is x for x in good) for w in r]
+    a = max(0, off); E, dt, voc, bl = em; new = []; prev = None
+    for w in kept + [None]:
+        x = w[0] if w else end; lo, hi = a + (.15 if prev else 0), x - .15; t, a, q, prev = a, max(a, x), prev, w
+        if x - t < gap: continue
+        i0 = max(0, int((lo - off) / dt)); got = []
+        for l, ws in ukear.sing(lines, part, (E[i0:max(0, int((hi - off) / dt))], dt, voc, bl), after=max([l for l in range(len(lines)) if q and part[l] == q[1] and base[l] <= q[2]], default=None)):
+            if not ws: continue
+            p = float(np.mean([y[2] for y in ws])); X = [[round(y[1] + i0 * dt + off, 2), part[l], base[l] + y[0], round(max(.06, y[3] - y[1]), 2)] for y in ws]
+            if got and got[-1][0] == l - 1 and part[l - 1] == part[l] and X[0][0] - got[-1][2][-1][0] < gap: got[-1][0] = l; got[-1][1].append(p); got[-1][2] += X
+            else: got.append([l, [p], X])
+        host = lambda t: next((q for q in reversed(P) if q['t0'] <= t + .7), None); fits = lambda X: 2 * len(X) >= len(W[X[0][1]]) or not (host(X[0][0]) or {}).get('words') or host(X[0][0])['si'] == X[0][1]
+        got = [X for l, p, X in got if np.mean(p) >= (sure if len(p) > 1 else one) and len(X) >= min(6, len(W[X[0][1]])) and fits(X)]
+        if sum(map(len, got)) >= sum(lo <= w[0] < hi for w in loose): new += got
+    t = [w[0] for X in new for w in X]; back = [w for w in loose if not t or min(abs(w[0] - y) for y in t) > 3]
+    return sorted(kept + [w for X in new for w in X] + back, key=lambda x: x[0]), new, [w for w in loose if not any(w is b for b in back)]
+
+
+def relay(J, wa, new):
+    """Мітки частин і акорди під знайдені проходи (lay): прохід починається зі своїх слів, а не там, де стояла стара мітка."""
+    P = J['passes']; old = [dict(p) for p in P]; mine = lambda p, w: [x for x in w if x[1] == p['si'] and p['t0'] - .7 <= x[0] < p['t1'] - .05]
+    for X in new:
+        si, a, b = X[0][1], X[0][0] - .3, X[-1][0] + .6; full = [q for q in old if q['si'] == si]; src = max(full, key=lambda q: len(mine(q, J.get('wa') or [])), default=None); k = max([j for j, p in enumerate(P) if p['t0'] <= a + .3], default=0); p = P[k]
+        before = [x[2] for x in mine(p, wa) if x[0] < a]
+        if p['si'] == si and before and max(before) < X[0][2]: continue  # та сама частина просто триває
+        near = next((j for j in (k, k + 1) if j < len(P) and P[j]['si'] == si and abs(P[j]['t0'] - a) < 4), None)
+        if near is not None:                                             # мітка вже поруч — лишається вона
+            P[near]['first'] = X[0][0]; continue
+        add = {**(src or p), 'si': si, 't0': a, 't1': p['t1'], 'first': X[0][0], 'last': True, 'hint': []}; add.pop('ws', None); add.pop('we', None)
+        if src is None: add['toks'] = []; add['words'] = len((J.get('words') or [])[si])
+        head = [{**p, 't1': a}] if a - p['t0'] > 1 and (not p.get('words') or any(x[0] < a for x in mine(p, wa))) else []
+        if not head: add['t0'] = p['t0'] if a - p['t0'] < 1 or p.get('words') and a - p['t0'] < 8 else a
+        gone = not head and add['t0'] > p['t0']
+        tail = [{**p, 'si': p['si'] if not p.get('words') else -1, 'toks': [] if p.get('words') else p['toks'], 'words': 0, 't0': b, 't1': p['t1'], 'first': None}] if p['t1'] - b >= 8 and not any(b < x[0] < p['t1'] - .05 for x in wa) else []
+        if tail: add['t1'] = b
+        for x in tail: x.pop('ws', None); x.pop('we', None)
+        P[k:k + 1] = ([{**p, 'si': -1, 'toks': [], 'words': 0, 't1': a, 'first': None}] if gone else head) + [add] + tail
+        f = {x[2]: x[0] for x in mine(src, J.get('wa') or [])} if src else {}; d = [x[0] - f[x[2]] for x in X if x[2] in f]
+        if len(d) >= 4:                                                  # акорди — ті, що в проході, який уже розмічено
+            d = float(np.median(d)); lo, hi = add['t0'] - .3, add['t1'] - .3; c = [[round(x[0] + d, 2), *x[1:]] for x in J['c'] if src['t0'] - .3 <= x[0] < src['t1'] - .3 and lo <= x[0] + d < hi]
+            if c: J['c'] = sorted([x for x in J['c'] if not lo <= x[0] < hi] + c, key=lambda x: x[0])
+    for p, q in zip(P, P[1:]): p['t1'] = q['t0']
+
+
 def voiced(J, ears):
     """Час слів: чого в розмітці бракує — додаємо з записів, решту звіряємо (wordsure). → {'wa', 'l', 'ln'} або None"""
     import ukear, wordsure
@@ -649,9 +785,13 @@ def voiced(J, ears):
     if more: print('співають, а в розмітці не було: ' + ', '.join(f'частина {si + 1} о {t:.0f} с' for t, si in more))
     marks = [[p['t0'], p['si']] for p in J['passes']] + [[J['passes'][-1]['t1'], -1]]; h = .3
     wa, n = wordsure.fill(J.get('wa') or [], W, marks, src, h); wa, n2 = wordsure.lend(wa, W, marks, src, h); n += n2; wa, m = wordsure.seams(wa, W, src, h); wa, k = wordsure.settle(wa, [wordsure.listen(wa, W, *x) for x in src], h)
+    em, off = ears[0]; wa2, laid, out = lay(wa, J.get('song') or {}, W, em, off, min(J['passes'][-1]['t1'], len(em[0]) * em[1] + off), P=J['passes'])
+    if laid:
+        relay(J, wa2, laid); wa = wa2; print('слова за картою рядків: ' + ', '.join(f'частина {X[0][1] + 1} о {X[0][0]:.0f} с ({len(X)})' for X in laid) + (f'; не на місці стояло {len(out)}' if out else ''))
+    wa = [w for j, w in enumerate(wa) if not any(w[1:3] == q[1:3] and w[0] - q[0] < .5 for q in wa[max(0, j - 3):j])]   # те саме слово двічі поспіль
     l, ln = slided(J, wa, J.get('l'), J.get('ln'))
     started(J['passes'], wa)
-    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'found': len(more), 'moved': k + (len(wa) if d else 0)}
+    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'found': len(more) + len(laid), 'moved': k + (len(wa) if d else 0)}
 
 
 def main(D):
@@ -732,7 +872,7 @@ def main(D):
     part_ = {k: [w[0] / max(1, w[2]), w[1] / max(1, w[2]), w[2]] for k, w in good.items()}
     same = {p['si'] for p in P if p['toks'] and p['si'] in seqs and [state(x) for x in p['toks']] == [state(x) for _, x in seqs[p['si']]]}   # ті самі акорди — лишається тільки час
     torn = {si: ragged([[x[2] if len(x) > 2 else None for x in sorted(J['c'], key=lambda x: x[0]) if p['t0'] - .3 <= x[0] < p['t1'] - .3] for p in P if p['si'] == si]) for si in part_}
-    take = {k for k, (w, n, m) in part_.items() if k >= 0 and m >= per and (n >= SURE and (w < n - KEEP or w <= n and torn.get(k, 0) > TORN) or k in same and w <= n)}; lines = retext(P, runs, seqs, e, J.get('song') or {}, take, per, ears); take &= set(lines)
+    take = {k for k, (w, n, m) in part_.items() if k >= 0 and m >= per and (n >= SURE and (w < n - KEEP or w <= n and torn.get(k, 0) > TORN) or k in same and w <= n)}; lines = retext(P, runs, seqs, e, J.get('song') or {}, take, per, ears, c); take &= set(lines)
     # решта частин: акорди ті самі, але місце над словом — за записом, якщо склади в ньому чути
     if ears:
         stay = {}
@@ -745,7 +885,7 @@ def main(D):
                 if len(own_) == n: row.append([own_[j] for j in range(n)])
             if row: med = np.median(row, 0); stay[si] = [[float(t) / float(np.median(np.diff(e))), x] for t, x in zip(med, P[ks[0]]['toks'])]
             if row and any(y[0] < x[0] for x, y in zip(stay[si], stay[si][1:])): del stay[si]
-        more = retext(P, runs, stay, e, J.get('song') or {}, set(stay), per, ears)
+        more = retext(P, runs, stay, e, J.get('song') or {}, set(stay), per, ears, J['c'])
     else: more = {}
     o, m = blend(P, runs, c, J['c'], take, e); tot = [sum(w[i] for w in good.values()) / max(1, sum(w[2] for w in good.values())) for i in (0, 1)]
     json.dump({'c': o, 'm': m, 'si': [p['si'] for p in P], 'found': again + (vo['found'] if vo else 0), 'words': vo, 'take': sorted(take), 'text': {str(k): v for k, v in sorted({**more, **{k: lines[k] for k in take}}.items())}, 'seq': {str(k): [x[1] for x in v] for k, v in seqs.items() if k >= 0}, 'own': sum(x is not None for x in own),

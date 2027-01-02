@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { flatB, toFlatB, chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
+import { ownNo, flatB, toFlatB, chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -274,6 +274,7 @@ for (const id of ids) {
       }
     } catch (ex) { say('   на слух:', String(ex.stderr || ex).trim().split('\n').pop()); }
     fs.rmSync(`${D}/st`, { recursive: true, force: true });
+    mt.c = ownNo(mt.c, mt.m, B1.map(x => K(x).split(' ').filter(Boolean).length));
     // Поставлене людиною — останнє слово за нею
     const hand = keepHandTimes(m0.timing.mt.c, mt.c, m0.timing.mt.hc); mt.c = hand.c;
     if (hand.n) say(`   поставлені вручну — на місці: ${hand.n}`);
