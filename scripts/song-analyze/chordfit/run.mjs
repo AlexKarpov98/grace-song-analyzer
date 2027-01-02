@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
+import { flatB, toFlatB, chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -89,6 +89,10 @@ for (const id of ids) {
     if (SEED) { b0 = fs.readFileSync(path.join(SEED, `${id}/b0.txt`), 'utf8'); m0 = JSON.parse(fs.readFileSync(path.join(SEED, `${id}/m0.json`), 'utf8')); }
     if (!m0.timing?.mt?.c?.length) { say('— немає розмітки акордів під треки (mt)'); continue; }
     if (!st.length) { say('— немає треків з Диска'); continue; }
+    const named = [...b0.matchAll(/\[([A-H][^\]\s]{0,11})\]/g)].map(x => x[1]);
+    if (!TIME && !m0.hand && flatB(named)) {
+      b0 = b0.replace(/\[([A-H][^\]\s]{0,11})\]/g, (_, c) => `[${toFlatB(c)}]`); m0.timing.mt.c = m0.timing.mt.c.map(([t, c, ...x]) => [t, toFlatB(c), ...x]); say('   B поруч із F та Eb — це Bb (німецький запис)');
+    }
     if (m0.ok && !OK) { say('— розмітку підтверджено людиною, не чіпаю'); continue; }
     if (m0.ready && !TIME) { say('— текст і акорди підтверджено людиною, не чіпаю'); continue; }
     if (m0.timing.mt.src !== 'analyzer' && m0.timing.mt.src && !TIME && !OK) { say('— розмічено не аналізатором, не чіпаю'); continue; }
@@ -258,13 +262,14 @@ for (const id of ids) {
       sh(PY, ['-I', `${HERE}/ear.py`, D], env);
       const E = JSON.parse(fs.readFileSync(`${D}/ear.json`, 'utf8')), next = putEar(body, B1.map(s => s.name), E.text), B2 = M.parseSong(next);
       say(`   на слух (${E.grid}): світиться те, що звучить — ${Math.round(E.was * 100)}%, може — ${Math.round(E.now * 100)}%`);
-      const found = E.words?.found || 0;   // проходи, яких у розмітці не було: слова, акорди й мітки — лише разом
+      const found = E.found || 0;   // проходи, яких у розмітці не було: слова, акорди й мітки — лише разом
       if (E.words && !found && (E.words.add || E.words.moved)) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   слова за записом: додано ${E.words.add}, пересунуто ${E.words.moved}`); }
       if ((next !== body || found) && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && (E.take.includes(i) || K(s) === K(B1[i])))) {
         if (Object.keys(E.text).length > E.take.length) say(`   акорди над складами, які чути в записі: частин ${Object.keys(E.text).length}`);
         for (const si of E.take) say(`   акорди зі звуку: ${B1[si].name} — ${K(B1[si]) || '—'} → ${E.seq[si].join(' ')} (${Math.round(E.part[si][0] * 100)}% → ${Math.round(E.part[si][1] * 100)}%)`);
         const end = mt.m.at(-1)?.[1] === -1 ? [mt.m.at(-1)] : []; ear = E; body = next; B1 = B2;
-        if (found) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   додано проходів, які співають: ${found}`); }
+        if (found && E.words) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; }
+        if (found) { say(`   додано проходів, які співають: ${found}`); }
         mt.c = E.c; mt.m = [...E.m.map((t, k) => [t, E.si[k]]), ...end.filter(x => x[0] > E.m.at(-1))]; mt.s = M.sheetPrints(B1);
       }
     } catch (ex) { say('   на слух:', String(ex.stderr || ex).trim().split('\n').pop()); }
@@ -279,7 +284,7 @@ for (const id of ids) {
     }
     if (s1 < s0 && !ear) { say(`— новий час гірший за той, що є (акордів на місці: ${s0} → ${s1}), тож лишили як було`); continue; }
     const m0t = m0.timing.mt;
-    const changed = body !== b0 || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || ['ln', 'wa', 'l'].some(k => JSON.stringify(mt[k] || []) !== JSON.stringify(m0t[k] || []));
+    const changed = body !== (SEED ? b0 : r.body || '') || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || ['ln', 'wa', 'l'].some(k => JSON.stringify(mt[k] || []) !== JSON.stringify(m0t[k] || []));
     for (const a of pr.adds || []) say(`   пропоную додати ${a.ch} (частина ${a.si + 1}, ${a.t.map(t => t.toFixed(1) + ' с').join(', ')}) — не вписано`);
     if (TIME) nt = mt.c.filter(x => !m0t.c.some(y => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
     if (!changed && !m0t.rt && !TIME) { say('✓ змін немає — акорди вже на місці'); continue; }
@@ -292,7 +297,7 @@ for (const id of ids) {
     const g = [`id = ${id}`, `kind = 'song'`, `length(body) = ${[...(r.body || '')].length}`,
       m0.hand?.at ? `json_extract(meta,'$.hand.at') = '${q(m0.hand.at)}'` : `json_extract(meta,'$.hand.at') IS NULL`,
       m0t.at ? `json_extract(meta,'$.timing.mt.at') = '${q(m0t.at)}'` : `json_extract(meta,'$.timing.mt.at') IS NULL`];
-    const sql = `UPDATE resources SET meta = ${set}${body !== b0 ? `, body = '${q(body)}'` : ''} WHERE ${g.join(' AND ')};\nDELETE FROM kv_cache WHERE key LIKE 'ext:songs%';\n`;
+    const sql = `UPDATE resources SET meta = ${set}${body !== (SEED ? b0 : r.body || '') ? `, body = '${q(body)}'` : ''} WHERE ${g.join(' AND ')};\nDELETE FROM kv_cache WHERE key LIKE 'ext:songs%';\n`;
     fs.writeFileSync(`${D}/write.sql`, sql);
     fs.writeFileSync(`${D}/after.json`, JSON.stringify({ body, meta }));
     if (!APPLY) { say(`✓ готово до запису (${what}) — без --apply нічого не пишу; ${D}/write.sql`); continue; }

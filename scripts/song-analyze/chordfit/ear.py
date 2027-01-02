@@ -248,7 +248,9 @@ def tune(E, text, c=(), mid=(), least=.1):
     st = {state(x)[:2] for x in text if state(x)}
     if not st: return 0
     if len([x for x in c if state(x[1])]) >= 8:
-        v = [float(lit(c, E, mid, k).mean()) for k in range(12)]; k = int(np.argmax(v))
+        q = sorted(c, key=lambda x: x[0]); at = np.searchsorted([x[0] for x in q], mid, 'right') - 1; on = [state(q[j][1]) if j >= 0 else None for j in at]
+        who = [np.array([x is not None and x[:2] == s for x in on]) for s in st]; who = [w for w in who if w.sum() > 1]   # кожен акорд важить однаково: один, що тягнеться пів пісні, тону не вирішує
+        v = [float(np.mean([lit(c, E, mid, k)[w].mean() for w in who])) if who else 0. for k in range(12)]; k = int(np.argmax(v))
         if v[k] >= .25: return k if v[k] > v[0] + least else 0
     v = [float(E[:, sorted(2 * ((r + k) % 12) + q for r, q in st)].max(1).mean()) for k in range(12)]; k = int(np.argmax(v))
     return k if v[k] > v[0] + least else 0
@@ -561,6 +563,26 @@ def started(P, wa):
         if t: p['first'] = min(t)
 
 
+def twice(J, least=4, most=.6):
+    """Частину співають двічі поспіль під однією міткою: у часі слова йдуть майже до кінця тексту й починаються знову з перших. → скільки проходів додано
+    (J['passes'] ділимо там, де починається нове коло)."""
+    P, out, more = J['passes'], [], 0
+    for p in P:
+        n = len((J.get('words') or [[]] * (p['si'] + 1))[p['si']]) if p['si'] >= 0 else 0; w = sorted([x for x in J.get('wa') or [] if x[1] == p['si'] and p['t0'] - .7 <= x[0] < p['t1'] - .05], key=lambda x: x[0]); cut, seen, head = [], set(), w[0][0] if w else 0
+        for j, x in enumerate(w):
+            if n >= least and x[2] <= 1 and x[0] - head >= 3 and len(seen) >= most * n and max(seen) >= n - 2 and len({y[2] for y in w[j:] if y[0] < x[0] + 60}) >= most * n: cut.append(j); seen = set(); head = x[0]
+            seen.add(x[2])
+        t = [p['t0']] + [max(w[j][0] - .3, w[j - 1][0] + .05) for j in cut] + [p['t1']]
+        for a, b in zip(t, t[1:]):
+            q = {**p, 't0': a, 't1': b}
+            if cut:
+                own = [x for x in w if a - (.7 if a == p['t0'] else 0) <= x[0] < b]; q['first'] = own[0][0] if own else None; q.pop('ws', None); q.pop('we', None)
+                if [x[2] for x in own] == list(range(n)): q['ws'] = [[x[0], x[0] + (x[3] if len(x) > 3 else .3)] for x in own]
+            out.append(q)
+        more += len(cut)
+    J['passes'] = out; return more
+
+
 def skipped(J, src, near=.4, sure=.75, heard=.35):
     """Частину заспівали, а в розмітці такого проходу немає: після останнього слова — довге місце без слів (чи ціла частина без слів), а в записі там
     усі слова іншої частини в тому самому ритмі, що й у її відомому проході. Додаємо прохід зі словами й акордами того відомого. src — як у wordsure.fill.
@@ -585,6 +607,11 @@ def skipped(J, src, near=.4, sure=.75, heard=.35):
                 if len(known) < .8 * n: continue
                 mid = known[len(known) // 2]; ok = sum(x is not None and abs(x - mid) < near for x in d) / n; c = sum(x['p'] if x else 0 for x in r) / n
                 if ok >= sure and c >= heard and a - .3 <= f[0][0] + mid and f[-1][0] + mid < b + .3 and (best is None or ok * c > best[0]): best = ok * c, si, q, f, mid
+        own = [x for x in inside(p)] if p['si'] >= 0 and w else []; rest = W[p['si']][own[-1][2] + 1:] if own else []
+        if best and len(rest) >= 2:                                       # тут доспівують саму цю частину: її кінця в розмітці просто бракує
+            for em, off, align in src:
+                r = align(rest, a - off, b + .5 - off) or [] if a - off >= 0 else []
+                if len(r) == len(rest) and sum(x['p'] if x else 0 for x in r) / len(r) >= max(heard, .9 * best[0]): best = None; break
         if not best: k += 1; continue
         _, si, q, f, d = best; t0 = max(p['t0'], a - .2, q['t0'] + d); end = min(b, max(f[-1][0] + d + .6, q['t1'] + d)); add = {**q, 't0': t0, 't1': b, 'last': True, 'first': f[0][0] + d, 'hint': []}; add.pop('ws', None); add.pop('we', None)
         tail = [{**p, 't0': end, 't1': b}] if not p.get('words') and b - end >= 6 else []
@@ -629,12 +656,13 @@ def voiced(J, ears):
 
 def main(D):
     import clickbars, ongrid as O
-    J = json.load(open(f'{D}/ear-in.json')); ears = hearing(J.get('ears') or []); vo = voiced(J, ears); P = J['passes']; z = np.load(f'{D}/ear.npz'); R = None
+    J = json.load(open(f'{D}/ear-in.json')); again = twice(J); ears = hearing(J.get('ears') or []); vo = voiced(J, ears); P = J['passes']; z = np.load(f'{D}/ear.npz'); R = None
     bx, bs = (np.load(f'{D}/bassp.npz')['x'].astype(np.float32), 128 / 11025) if os.path.exists(f'{D}/bassp.npz') else (np.zeros((12, 1), np.float32), 1.)
     click = next(((p, dl) for p, dl, n, _ in J['files'] if re.search(r'click|клік', n, re.I) and os.path.exists(p)), None); text = [x for p in P for x in p['toks']]
     def grid(R): e, per, d = line(R); F = sense(z, bx, bs, e); return e, per, d, F
     def changes(e, E): p = best(E, steps(len(E), 1, (2.4,) * 4), MOVE * moves()); return [[round(float(e[t]), 3), str(p[t])] for t in range(len(p)) if t == 0 or p[t] != p[t - 1]]
     src = 'клік'
+    if again: print(f'співають двічі під однією міткою: поділено {again}')
     if click:
         h = clickbars.hits(click[0]); find = lambda c: clickbars.bars(h, c, J.get('time') or '4/4', click[1] / 1000, float(J.get('bpm') or 0)); b = find(J['c'])
         for _ in range(2):                                               # перша доля — за змінами, які чути, а не за старою розміткою
@@ -720,7 +748,7 @@ def main(D):
         more = retext(P, runs, stay, e, J.get('song') or {}, set(stay), per, ears)
     else: more = {}
     o, m = blend(P, runs, c, J['c'], take, e); tot = [sum(w[i] for w in good.values()) / max(1, sum(w[2] for w in good.values())) for i in (0, 1)]
-    json.dump({'c': o, 'm': m, 'si': [p['si'] for p in P], 'words': vo, 'take': sorted(take), 'text': {str(k): v for k, v in sorted({**more, **{k: lines[k] for k in take}}.items())}, 'seq': {str(k): [x[1] for x in v] for k, v in seqs.items() if k >= 0}, 'own': sum(x is not None for x in own),
+    json.dump({'c': o, 'm': m, 'si': [p['si'] for p in P], 'found': again + (vo['found'] if vo else 0), 'words': vo, 'take': sorted(take), 'text': {str(k): v for k, v in sorted({**more, **{k: lines[k] for k in take}}.items())}, 'seq': {str(k): [x[1] for x in v] for k, v in seqs.items() if k >= 0}, 'own': sum(x is not None for x in own),
                'rot': rot, 'grid': src, 'was': round(tot[0], 3), 'now': round(tot[1], 3), 'part': {str(k): [round(v[0], 3), round(v[1], 3), v[2]] for k, v in part_.items() if k >= 0}}, open(f'{D}/ear.json', 'w'), ensure_ascii=False)
 
 

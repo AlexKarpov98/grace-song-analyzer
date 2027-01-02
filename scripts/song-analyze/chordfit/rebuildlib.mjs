@@ -280,3 +280,11 @@ export function overWords(evs, passes) {
  */
 export const isBetter = x => x.now >= 0.75 && x.sure1 >= x.sure0 && (x.now >= x.old + 0.04 || (x.now >= x.old - 0.005 && x.sure1 >= x.sure0 * 1.25))
   && (x.words >= 15 ? x.over1 >= x.over0 - 0.07 && x.fit >= x.chance : x.fit >= x.chance + (x.old < 0.2 ? 0.05 : 0.1));
+
+/** «Gm Cm Eb B F»: у пісні з бемолями B — німецьке сі-бемоль, а не сі (H ніхто не пише, бо його там немає). names — акорди пісні → чи читати B як Bb */
+export function flatB(names) {
+  const r = new Set(names.map(x => (/^([A-H][#b]?)(m(?!aj))?/.exec(x) || []).slice(1, 3).map(y => y || '').join('')).filter(Boolean));
+  if (!r.has('B') || names.some(x => /H|#|Bb|Bm(?!aj)/.test(x)) || ['E', 'A', 'Em'].some(x => r.has(x))) return false;
+  return r.has('F') && ['Eb', 'Gm', 'Cm'].some(x => r.has(x));
+}
+export const toFlatB = ch => ch.replace(/(^|\/)B(?![b#])/g, '$1Bb');
