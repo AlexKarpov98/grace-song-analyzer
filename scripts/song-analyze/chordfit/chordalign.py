@@ -1,7 +1,7 @@
 """"""
 import sys, os, json, re, subprocess
 import numpy as np, librosa, soundfile as sf
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # btcchords.py
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]   # btcchords.py
 D = sys.argv[1]
 SR = 22050
 NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']

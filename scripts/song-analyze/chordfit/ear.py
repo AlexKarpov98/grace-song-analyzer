@@ -491,6 +491,16 @@ def square(P, runs, e, per, W, wa, hear, gone=None, E=None):
     return [tuple(r) for r in R], wa
 
 
+def whose(D, P):
+    """Слова й записи розходяться на сталий час D (по записах): хибні слова чи зсув запису? Кілька записів кажуть те саме — слова. Запис один — слова,
+    якщо після зсуву вони лишаються у своїх частинах. → на скільки пересунути слова (0 — слова на місці, правимо зсуви записів)."""
+    if not D or not all(D) or max(D) - min(D) > .25: return 0.
+    d = float(np.median(D))
+    if len(D) > 1: return d
+    t = [(w[0] + d, p) for p in P for w in p.get('ws') or []]
+    return d if t and np.mean([p['t0'] - .7 <= x < p['t1'] + .3 for x, p in t]) >= .95 else 0.
+
+
 def slided(J, wa, l, ln):
     """Рядки слайдів за словами (wordsure.rows)."""
     import wordsure
@@ -516,21 +526,29 @@ def voiced(J, ears):
     """Час слів: чого в розмітці бракує — додаємо з записів, решту звіряємо (wordsure). → {'wa', 'l', 'ln'} або None"""
     import ukear, wordsure
     W = J.get('words') or []
-    for n, (em, off) in enumerate(ears):
+    D = []
+    for em, off in ears:
         at, known = [], []
         for p in J['passes']:
-            ws = p.get('ws') or []; r = ukear.align(W[p['si']], p['t0'] - .9 - off, p['t1'] + .25 - off, em) if ws and W and len(ws) == len(W[p['si']]) else None
+            ws = p.get('ws') or []; r = ukear.align(W[p['si']], p['t0'] - .9 - off, p['t1'] + 3.5 - off, em) if ws and W and len(ws) == len(W[p['si']]) else None
             for x, w in zip(r or [], ws):
                 if x and x['p'] >= .5: at.append(x['t'] + off); known.append(w[0])
-        d = inline(at, known)
-        if d: ears[n] = (em, off - d); print(f'зсув запису {off:+.2f} → {off - d:+.2f} с')
+        D.append(inline(at, known))
+    d = whose(D, J['passes'])
+    if d:
+        for k in ('wa', 'l', 'ln'): J[k] = [[round(x[0] + d, 2), *x[1:]] for x in J[k]] if J.get(k) else J.get(k)
+        for p in J['passes']: p['ws'] = [[x + d for x in w] for w in p['ws']] if p.get('ws') else p.get('ws')
+        print(f'час слів пересунуто на {d:+.2f} с: так їх чути в записах')
+    else:
+        for n, x in enumerate(D):
+            if x: em, off = ears[n]; ears[n] = (em, off - x); print(f'зсув запису {off:+.2f} → {off - x:+.2f} с')
     src = [(em, off, lambda t, a, b, em=em: ukear.align(t, a, b, em)) for em, off in ears]
     if not W or not src: return None
     marks = [[p['t0'], p['si']] for p in J['passes']] + [[J['passes'][-1]['t1'], -1]]; h = .3
     wa, n = wordsure.fill(J.get('wa') or [], W, marks, src, h); wa, n2 = wordsure.lend(wa, W, marks, src, h); n += n2; wa, m = wordsure.seams(wa, W, src, h); wa, k = wordsure.settle(wa, [wordsure.listen(wa, W, *x) for x in src], h)
     l, ln = slided(J, wa, J.get('l'), J.get('ln'))
     started(J['passes'], wa)
-    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'moved': k}
+    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'moved': k + (len(wa) if d else 0)}
 
 
 def main(D):
