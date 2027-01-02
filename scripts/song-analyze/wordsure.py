@@ -117,25 +117,30 @@ def lend(wa, words, marks, ears, heard=HEARD, near=0.4):
         for w in out:
             if w[1] == m[1] and a - 1.5 <= w[0] < b + 0.5: h.setdefault(w[2], w)
         own.append((a, b, h))
+    gone = set()
     for k, m in enumerate(M):
         si = m[1]; a, b, have = own[k]; n = len(words[si]) if 0 <= si < len(words) else 0
         if n < 4 or len(have) == n: continue
+        # далі програш без слів — останнє слово може доспівуватись уже під ним: межу поставлено зарано
+        far = 3.5 if k + 2 < len(M) and 0 <= M[k + 1][1] < len(words) and not words[M[k + 1][1]] else 0.5
         full = [own[q][2] for q in range(len(M)) if q != k and M[q][1] == si and len(own[q][2]) == n]; best = None
         for f in full:
             for em, off, align in ears:
                 if a - 0.7 - off < 0: continue
-                r = align(words[si], a - 0.7 - off, b + 0.5 - off) or []
+                r = align(words[si], a - 0.7 - off, b + far - off) or []
                 if len(r) != n: continue
                 d = [r[i]['t'] + off - f[i][0] if r[i] else None for i in range(n)]; known = sorted(x for x in d if x is not None)
                 if len(known) < 0.8 * n: continue
-                mid = known[len(known) // 2]; ok = [x is not None and abs(x - mid) < near for x in d]
-                if any(abs(have[i][0] - f[i][0] - mid) > 0.6 for i in have): continue
-                if sum(ok) >= 0.6 * n and (best is None or sum(ok) > best[0]): best = (sum(ok), [round(r[i]['t'] + off if ok[i] and r[i]['p'] >= heard else f[i][0] + mid, 2) for i in range(n)], f)
+                mid = known[len(known) // 2]; ok = [x is not None and abs(x - mid) < near for x in d]; bad = {i for i in have if abs(have[i][0] - f[i][0] - mid) > 0.6}
+                # слова, що вже стоять, сперечаються з ритмом: вірять запису, коли він згоден з ритмом майже весь, а таких слів меншість
+                if bad and (sum(ok) < 0.75 * n or 2 * len(have) > n): continue
+                if sum(ok) >= 0.6 * n and (best is None or sum(ok) > best[0]): best = (sum(ok), [round(r[i]['t'] + off if ok[i] and r[i]['p'] >= heard else f[i][0] + mid, 2) for i in range(n)], f, bad)
         if not best: continue
-        t = [have[i][0] if i in have else x for i, x in enumerate(best[1])]
-        if any(y <= x for x, y in zip(t, t[1:])) or t[0] < a - 1.5 or t[-1] >= b + 0.5: continue
-        new = [[t[i], si, i, *best[2][i][3:4]] for i in range(n) if i not in have]; add += new
-        own[k] = (a, b, {**have, **{w[2]: w for w in new}})
+        keep = {i: w for i, w in have.items() if i not in best[3]}; t = [keep[i][0] if i in keep else x for i, x in enumerate(best[1])]
+        if any(y <= x for x, y in zip(t, t[1:])) or t[0] < a - 1.5 or t[-1] >= b + far: continue
+        new = [[t[i], si, i, *best[2][i][3:4]] for i in range(n) if i not in keep]; add += new; gone |= {id(have[i]) for i in best[3]}
+        own[k] = (a, b, {**keep, **{w[2]: w for w in new}})
+    out = [w for w in out if id(w) not in gone]
     return sorted(out + add, key=lambda x: x[0]), len(add)
 
 
