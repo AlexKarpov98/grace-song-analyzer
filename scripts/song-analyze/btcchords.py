@@ -17,6 +17,30 @@ STEP = INST / CFG['timestep']     # 0,0926 с — так навчено (10 с �
 NAMES = [n + q for n in ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] for q in ('', 'm')] + ['']
 
 
+def old_format(path):
+    """Файл ваг старого формату (до PyTorch 1.6). Нові версії torch.load у безпечному режимі його не беруть, тож читаємо самі:
+    той самий обмежений розпакувальник (лише тензори, числа й дозволені типи — код із файлу не виконується), далі сирі дані тензорів."""
+    from torch import _weights_only_unpickler as wu
+    st = {}
+
+    def storage(pid):
+        kind, cls, key, _, size, view = pid
+        if kind not in ('storage', b'storage') or view is not None: raise ValueError('невідомий запис у файлі ваг')
+        dt = cls.dtype
+        if key not in st: st[key] = torch.storage.TypedStorage(wrap_storage=torch.UntypedStorage(size * torch._utils._element_size(dt)), dtype=dt, _internal=True)
+        return st[key]
+    with open(path, 'rb') as f:
+        if wu.load(f) != torch.serialization.MAGIC_NUMBER or wu.load(f) != torch.serialization.PROTOCOL_VERSION: raise ValueError('не файл ваг')
+        wu.load(f)   # відомості про машину, де зберігали
+        u = wu.Unpickler(f, encoding='utf-8'); u.persistent_load = storage
+        out = u.load()
+        for key in wu.load(f):
+            t = st[key]; n = int.from_bytes(f.read(8), 'little'); w = torch._utils._element_size(t.dtype)
+            if n * w != t._untyped_storage.nbytes(): raise ValueError('розмір даних не збігся')
+            if n: t._untyped_storage.copy_(torch.frombuffer(bytearray(f.read(n * w)), dtype=torch.uint8).untyped_storage())
+    return out
+
+
 def weights(voca=False):
     if not os.path.exists(W) or not os.path.exists(WV):
         os.makedirs(MD, exist_ok=True)
@@ -27,7 +51,8 @@ def weights(voca=False):
     # Лише тензори й числа numpy — без виконання коду з файлу (weights_only)
     g = [(np._core.multiarray.scalar, 'numpy.core.multiarray.scalar'), np.dtype, type(np.dtype('float64'))]
     with torch.serialization.safe_globals(g):
-        return torch.load(WV if voca else W, map_location='cpu', weights_only=True)
+        p = WV if voca else W
+        return torch.load(p, map_location='cpu', weights_only=True) if zipfile.is_zipfile(p) else old_format(p)
 
 
 def features(path):
