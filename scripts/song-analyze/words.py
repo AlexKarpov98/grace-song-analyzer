@@ -60,4 +60,4 @@ for t0, t1 in phrases(aud):
         print(f"{ws[0][0]:6.1f} {s.text.strip()}")
 lang_out = max(set(langs), key=langs.count) if langs else ''
 print('lang', lang_out, 'sec', round(time.time() - t))
-json.dump(out, open(os.path.join(os.path.dirname(src), 'words.json'), 'w'), ensure_ascii=False)
+json.dump(out, open(os.path.join(os.path.dirname(src), os.environ.get('GRACE_WORDS_OUT') or 'words.json'), 'w'), ensure_ascii=False)

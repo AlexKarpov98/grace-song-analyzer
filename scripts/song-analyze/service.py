@@ -495,6 +495,16 @@ def second_ear(song, d):
         except Exception as ex: log(f'   другий запис {r["id"]}: {str(ex)[:120]}')
 
 
+def free_words(rd):
+    """Слова того самого голосу від Whisper без підказки текстом пісні (раз на запис, free.json) → [[початок, кінець, слово]…]."""
+    f, v = os.path.join(rd, 'free.json'), os.path.join(rd, 'vocals.wav')
+    if not os.path.exists(f):
+        if not os.path.exists(v): return []
+        env = {k: x for k, x in os.environ.items() if k != 'GRACE_PROMPT'}
+        subprocess.run([sys.executable, '-I', os.path.join(HERE, 'words.py'), v, 'medium', 'uk'], env={**env, 'GRACE_WORDS_OUT': 'free.json'}, check=True, stdout=subprocess.DEVNULL)
+    return [w for x in json.load(open(f)) for w in x['w']]
+
+
 def word_ears(song, d, wa, body, marks=()):
     """Час слів і певність за всіма вже прослуханими записами пісні (em.npz у теках r<номер>) → (wa, {'w': %, 'nw': [[частина, слово]…]}).
     Зсув інших записів — з міксера (delay_ms); запису без зсуву не слухаємо."""
@@ -540,6 +550,11 @@ def word_ears(song, d, wa, body, marks=()):
             wa2, longer = wordsure.held(wa2, vx['env'], float(vx.get('off') or 0), ENV_HOP)
             if longer: log(f'   протяжні слова: подовжено {longer}')
         pct, weak = wordsure.sure(wa2, words, ears, h)
+        if uk and len(src) == 1 and weak and pct < 97:   # запис один: тихі слова перевіряє друга модель, без підказки нашим текстом
+            said, off1 = free_words(VOX.get('rd') or os.path.join(d, rds[0])), src[0][1]
+            if said:
+                ears[0], more = wordsure.agree(wa2, words, ears[0], said, off1, h)
+                if more: pct, weak = wordsure.sure(wa2, words, ears, h); log(f'   слова: ще {more} підтвердила друга модель')
         log(f'   слова: чути {pct}% за {len(ears)} записами, пересунуто {moved}, не чути {len(weak)}')
         odd = wordsure.unsung(wa2, words, ears, h)
         notes = [f'«{words[si][k].strip(".,!?:;«»")}» не чути в жодному з {n} повторів — можливо, співають інше слово' for si, k, n in odd[:4]]

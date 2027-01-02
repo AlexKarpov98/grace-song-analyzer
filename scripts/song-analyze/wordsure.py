@@ -203,6 +203,20 @@ def sure(wa, words, ears, heard=HEARD):
     return round(100 * sum(n(k) for k, p in best.items() if p >= heard) / tot), [list(k) for k, p in sorted(best.items()) if p < heard]
 
 
+def agree(wa, words, ear, said, off, heard=HEARD, near=0.35):
+    """One recording only: a quiet word counts as heard when another model, not prompted with our text, wrote the same word at the same
+    moment the first one found it. said - [[start, end, word]...] on the recording's clock. Returns (the witness with such words, how many)."""
+    import difflib, re
+    norm = lambda w: re.sub(r'[^\w]', '', w.lower())
+    same = lambda u, v: bool(u) and (u == v or (min(len(u), len(v)) >= 4 and difflib.SequenceMatcher(None, u, v).ratio() >= 0.75))
+    R = runs(wa); S = [(w[0] + off, norm(w[2])) for w in said]; out, n = dict(ear), 0
+    for (k, w), (p, t) in ear.items():
+        si = R[k][0][1]
+        if p >= heard or si >= len(words) or w >= len(words[si]): continue
+        if any(abs(a - t) <= near and same(norm(words[si][w]), x) for a, x in S): out[(k, w)] = (heard, t); n += 1
+    return out, n
+
+
 def unsung(wa, words, ears, heard=HEARD, passes=3):
     """Слова, яких не чути в ЖОДНОМУ з кількох проходів частини, хоч сусідні чути: майже завжди співають інше слово, ніж у тексті →
     [[частина, № слова, проходів]…]. Один тихий прохід чи короткі «з», «й», «та» — не доказ."""
