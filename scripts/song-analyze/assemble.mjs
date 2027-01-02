@@ -211,6 +211,17 @@ export function textChords({ sheet, passes, aligned, flat, audio, bar }) {
   return out.filter((c, i) => i === 0 || c[1] !== out[i - 1][1]);
 }
 
+// «б», «ж» без голосного — хвіст попереднього слова («не змогли б, тому…»): стоять одразу за ним, а не перед наступним словом,
+// інакше слайд між ними не встигає перегорнутись. wa — [[час, частина, слово, тривалість]…], word(si, wi) → текст
+export function tailWords(wa, word) {
+  return wa.map((w, i) => {
+    const p = wa[i - 1];
+    if (!p || p[1] !== w[1] || p[2] !== w[2] - 1 || !/^[бж]$/.test(norm(word(w[1], w[2])))) return w;
+    const t = Math.round((p[0] + Math.max(0.2, Math.min(p[3], 0.4)) - 0.02) * 100) / 100;
+    return t < w[0] - 0.03 ? [t, w[1], w[2], Math.round(Math.min(0.15, w[0] + w[3] - t) * 100) / 100] : w;
+  });
+}
+
 export async function assemble(dir, body, opts = {}) {
   const m = await loadMusic(path.join(here, '../../web/src/music.jsx'));
   const uk = m.parseSong(body);
@@ -306,6 +317,9 @@ export async function assemble(dir, body, opts = {}) {
       wa.push([Math.round(w.t * 100) / 100, f.si, f.wi, Math.round(Math.max(0.1, (w.e || w.t + 0.4) - w.t) * 100) / 100]);
     }
   }
+
+  const txt = new Map(flat.map(f => [f.si + ':' + f.wi, f.k]));
+  wa.splice(0, wa.length, ...tailWords(wa, (si, wi) => txt.get(si + ':' + wi)));
 
   // Нова пісня: текст без акордів — акорди над словами за часом (перший прохід кожної частини), частини без слів — тактами
   let chorded = '';
