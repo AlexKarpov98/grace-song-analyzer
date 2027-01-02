@@ -5,6 +5,9 @@ import json, os, re, subprocess, sys, tempfile, time
 import numpy as np
 
 
+CUT = 5   # штраф за вставку в пів такту
+
+
 def hits(path):
     sr, h = 22050, 64
     y = np.frombuffer(subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(sr), '-'], capture_output=True).stdout, dtype=np.float32)
@@ -61,7 +64,7 @@ def path(on, L, half, first=None):
     F = np.zeros(N + L + 1); st = np.full(N, L)
     for i in range(N - 1, -1, -1):
         F[i] = full[i] + F[i + L]
-        if half and i + half < N - 4 * L and hl[i] - 5 + F[i + half] > F[i]: F[i] = hl[i] - 5 + F[i + half]; st[i] = half
+        if half and i + half < N - 4 * L and hl[i] - CUT + F[i + half] > F[i]: F[i] = hl[i] - CUT + F[i + half]; st[i] = half
     p = int(np.argmax(F[:L])); d = []; i = p
     while i < N: d.append((i, int(st[i]))); i += int(st[i])
     return d
@@ -88,23 +91,26 @@ def piece(g, ct, L, sub, n, t0, t1, parts=()):
     tot = on.sum()
     if tot < 8: return None
     d = path(on, L, sub * n // 2 if n in (2, 4) else 0, fst); idx = np.array([x[0] for x in d]); S = score(on, L, L // 2 if L % 2 == 0 else 0)
-    at = lambda j: float(sum(S[i + j] for i in idx if 0 <= i + j < len(on)))
-    alt = max(at(j) for j in range(-(L // 2), L // 2 + 1) if j)
+    at = lambda j, w=0: float(sum(S[i + j] + w * fst[i + j] for i in idx if 0 <= i + j < len(on)))
+    gap = max(at(0, w) - max(at(j, w) for j in range(-(L // 2), L // 2 + 1) if j) for w in (0, 2))   # самі акорди чи разом із початками частин
     first = (g[2] - b) / a - k0   # перший удар кліку
     out = []
     for i, s in d:
         if out and out[-1][3] == s: out[-1][2] += 1
         else: out.append([a * (i + k0) + b, a * s, 1, s])
     lead = abs(((first - d[0][0]) + L / 2) % L - L / 2) < .3
-    return {'s': [[round(x[0], 3), round(x[1], 4), x[2], round(x[3] / sub)] for x in out], 'sure': round(float(at(0) - alt) / float(tot), 2), 'n': int(tot), 'lead': bool(lead),
+    return {'s': [[round(x[0], 3), round(x[1], 4), x[2], round(x[3] / sub)] for x in out], 'sure': round(gap / float(tot), 2), 'n': int(tot), 'lead': bool(lead),
             'on': round(float(sum(on[i] for i in idx) / tot), 2)}
 
 
-def openings(chords, marks, near=.35):
+def openings(chords, marks, near=.35, pick=1.3):
     """Де починаються частини: акорд біля мітки частини (мітка буває на затакті чи на слові — такі не беремо)."""
     t = np.array([c[0] for c in chords if c[1]]); out = []
     for m in marks:
-        if len(t) and m[1] >= 0 and np.abs(t - m[0]).min() <= near: out.append(float(t[np.argmin(np.abs(t - m[0]))]))
+        if not len(t) or m[1] < 0: continue
+        nxt = t[t >= m[0] - .05]   # слова зайшли раніше за частину (затакт): частина — перший акорд після мітки
+        if np.abs(t - m[0]).min() <= near: out.append(float(t[np.argmin(np.abs(t - m[0]))]))
+        elif len(nxt) and nxt[0] - m[0] <= pick: out.append(float(nxt[0]))
     return sorted(set(out))
 
 
