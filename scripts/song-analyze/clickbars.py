@@ -147,6 +147,21 @@ def tail(t, s, a, L, end):
     return out if len(out) > len(s) else s
 
 
+PART = re.compile(r'outro|intro|ending|bridge|verse|chorus|\btag\b|кінцівк|вступ|брідж|куплет|приспів', re.I)
+
+
+def order(files):
+    """Several click tracks of one song: a click made for a single part (Outro, Intro…) goes last, longer files first."""
+    return sorted(files, key=lambda f: (bool(PART.search(re.sub(r'[_\W]+', ' ', f['file_name']))), -(f.get('duration') or 0)))
+
+
+def covers(h, chords):
+    """Share of the song (first to last chord) where the click is heard."""
+    if not h or len(chords) < 2: return 0.0
+    a, b = chords[0][0], chords[-1][0]; t = [x[0] for x in h if a - 4 <= x[0] <= b + 4]
+    return round(sum(min(y - x, 4) for x, y in zip(t, t[1:])) / max(1e-9, b - a), 3)
+
+
 def trust(b):
     """Чи досить певно: перша доля явно краща за сусідні, або клік сам починається з неї."""
     return bool(b) and (b['sure'] >= .25 or b['lead'] and b['sure'] >= .1)
@@ -168,16 +183,24 @@ def main():
     import aligntracks as at
     arg = lambda k, d='': sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
     ids = {int(x) for x in arg('--ids').split(',') if x}; mx = int(arg('--max', '0')); done = 0; seen = set()
-    for r in at.d1(SQL):
+    rows = at.d1(SQL); own = {}
+    for r in rows: own.setdefault(r['id'], []).append(r)
+    for r in rows:
         if r['id'] in seen or ids and r['id'] not in ids: continue
-        seen.add(r['id']); was = json.loads(r['tact'] or '{}')
-        if not ids and (was.get('a'), was.get('d'), was.get('n')) == (r['aid'], r['delay_ms'] or 0, r['duration'] or 0): continue
+        seen.add(r['id']); many = order(own[r['id']]); r = many[0]; was = json.loads(r['tact'] or '{}')
+        if not ids and (was.get('a'), was.get('d'), was.get('n')) in [(f['aid'], f['delay_ms'] or 0, f['duration'] or 0) for f in many]: continue
         if mx and done >= mx: break
         done += 1
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, 'click.mp3'); subprocess.run(['rclone', 'backend', 'copyid', 'grace:', r['file_id'], p], capture_output=True)
-            if not os.path.exists(p): print(f'{r["id"]} «{r["title"]}»: клік не завантажився', flush=True); continue
-            h = hits(p)
+            best = None
+            for n, f in enumerate(many[:3]):   # the first click that runs through the whole song, else the one heard longest
+                p = os.path.join(d, f'click{n}.mp3'); subprocess.run(['rclone', 'backend', 'copyid', 'grace:', f['file_id'], p], capture_output=True)
+                if not os.path.exists(p): continue
+                x = hits(p); share = covers([[z[0] + (f['delay_ms'] or 0) / 1000] for z in x], json.loads(r['c']))
+                if not best or share > best[0] + .05: best = (share, x, f)
+                if best[0] >= .8: break
+            if not best: print(f'{r["id"]} «{r["title"]}»: клік не завантажився', flush=True); continue
+            _, h, r = best
         try: bpm = float(r['bpm'] or 0)
         except ValueError: bpm = 0
         b = bars(h, json.loads(r['c']), r['time'] or '', (r['delay_ms'] or 0) / 1000, bpm, json.loads(r['m'] or '[]'))
