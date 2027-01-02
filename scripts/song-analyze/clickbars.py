@@ -53,10 +53,11 @@ def ticks(h):
     return out if len(out) <= 3 and sum(g[3] - g[2] for g in out) > .8 * (t[-1] - t[0]) else []
 
 
-def path(on, L, half):
-    """Перші долі: такт L ударів, зрідка вставка в пів такту (штраф). on — скільки змін акорду на ударі."""
+def path(on, L, half, first=None):
+    """Перші долі: такт L ударів, зрідка вставка в пів такту (штраф). on — скільки змін акорду на ударі; first — удари, з яких починаються частини пісні."""
     N = len(on); mid = L // 2 if L % 2 == 0 else 0
     full = score(on, L, mid); hl = score(on, half, 0) if half else None
+    if first is not None: full = full + 2 * first[:N]; hl = hl + 2 * first[:N] if half else None
     F = np.zeros(N + L + 1); st = np.full(N, L)
     for i in range(N - 1, -1, -1):
         F[i] = full[i] + F[i + L]
@@ -73,16 +74,20 @@ def score(on, L, mid):
     x = np.concatenate([on, np.zeros(L)]); return np.array([float((x[i:i + L] * w).sum()) for i in range(N)])
 
 
-def piece(g, ct, L, sub, n, t0, t1):
+def piece(g, ct, L, sub, n, t0, t1, parts=()):
     a, b = g[:2]
     k0 = int(np.floor((t0 - b) / a + .3)); k1 = int(np.ceil((t1 - b) / a)) + 1
     on = np.zeros(max(L * 4, k1 - k0 + 1))
     for c in ct:
         k = int(round((c - b) / a))
         if abs((c - b) / a - k) * a <= .12 and 0 <= k - k0 < len(on): on[k - k0] += 1
+    fst = np.zeros(len(on))
+    for c in parts:
+        k = int(round((c - b) / a))
+        if abs((c - b) / a - k) * a <= .12 and 0 <= k - k0 < len(on): fst[k - k0] = 1
     tot = on.sum()
     if tot < 8: return None
-    d = path(on, L, sub * n // 2 if n in (2, 4) else 0); idx = np.array([x[0] for x in d]); S = score(on, L, L // 2 if L % 2 == 0 else 0)
+    d = path(on, L, sub * n // 2 if n in (2, 4) else 0, fst); idx = np.array([x[0] for x in d]); S = score(on, L, L // 2 if L % 2 == 0 else 0)
     at = lambda j: float(sum(S[i + j] for i in idx if 0 <= i + j < len(on)))
     alt = max(at(j) for j in range(-(L // 2), L // 2 + 1) if j)
     first = (g[2] - b) / a - k0   # перший удар кліку
@@ -95,7 +100,15 @@ def piece(g, ct, L, sub, n, t0, t1):
             'on': round(float(sum(on[i] for i in idx) / tot), 2)}
 
 
-def bars(h, chords, time='', delay=0.0, bpm=0):
+def openings(chords, marks, near=.35):
+    """Де починаються частини: акорд біля мітки частини (мітка буває на затакті чи на слові — такі не беремо)."""
+    t = np.array([c[0] for c in chords if c[1]]); out = []
+    for m in marks:
+        if len(t) and m[1] >= 0 and np.abs(t - m[0]).min() <= near: out.append(float(t[np.argmin(np.abs(t - m[0]))]))
+    return sorted(set(out))
+
+
+def bars(h, chords, time='', delay=0.0, bpm=0, marks=()):
     if len(h) < 40: return None
     G = [(a, b + delay, x + delay, y + delay) for a, b, x, y in ticks(h)]
     ct = [c[0] for k, c in enumerate(chords) if c[1] and (k == 0 or c[1] != chords[k - 1][1])]
@@ -107,7 +120,7 @@ def bars(h, chords, time='', delay=0.0, bpm=0):
     L = n * sub
     if not 1.2 <= L * a <= 6.5: return None
     P = [piece(g, [c for c in ct if (i == 0 or c >= g[2] - .1) and (i == len(G) - 1 or c < G[i + 1][2] - .1)], L, sub, n,
-               min(ct[0], g[2]) if i == 0 else g[2], (max(ct[-1], g[3]) if g[3] > h[-1][0] + delay - 2 else g[3]) if i == len(G) - 1 else G[i + 1][2] - a) for i, g in enumerate(G)]
+               min(ct[0], g[2]) if i == 0 else g[2], (max(ct[-1], g[3]) if g[3] > h[-1][0] + delay - 2 else g[3]) if i == len(G) - 1 else G[i + 1][2] - a, openings(chords, marks)) for i, g in enumerate(G)]
     P = [p for p in P if p]   # короткий уривок без акордів — без рисок
     if not P: return None
     w = sum(p['n'] for p in P)
@@ -144,7 +157,7 @@ def tact(b, click):
     return {'s': b['s'] if trust(b) else [], 'a': click['id'], 'd': click['delay_ms'] or 0, 'n': click['duration'] or 0}
 
 
-SQL = """SELECT r.id, r.title, json_extract(r.meta, '$.timing.mt.c') AS c, json_extract(r.meta, '$.time') AS time, json_extract(r.meta, '$.bpm') AS bpm,
+SQL = """SELECT r.id, r.title, json_extract(r.meta, '$.timing.mt.c') AS c, json_extract(r.meta, '$.timing.mt.m') AS m, json_extract(r.meta, '$.time') AS time, json_extract(r.meta, '$.bpm') AS bpm,
   json_extract(r.meta, '$.tact') AS tact, a.id AS aid, a.file_name, a.file_id, a.duration, a.delay_ms
   FROM tg_audio a JOIN resources r ON r.id = a.song_id WHERE a.channel = '-drive' AND (a.file_name LIKE '%click%' OR a.file_name LIKE '%Клік%')
   AND json_extract(r.meta, '$.timing.mt.c') IS NOT NULL ORDER BY r.id, a.id"""
@@ -167,7 +180,7 @@ def main():
             h = hits(p)
         try: bpm = float(r['bpm'] or 0)
         except ValueError: bpm = 0
-        b = bars(h, json.loads(r['c']), r['time'] or '', (r['delay_ms'] or 0) / 1000, bpm)
+        b = bars(h, json.loads(r['c']), r['time'] or '', (r['delay_ms'] or 0) / 1000, bpm, json.loads(r['m'] or '[]'))
         t = tact(b, {'id': r['aid'], 'delay_ms': r['delay_ms'], 'duration': r['duration']})
         print(f'{r["id"]} «{r["title"]}»: ' + (f'{b["bpm"]} уд/хв, тактів {sum(x[2] for x in b["s"])}, певність {b["sure"]}' if t['s'] else 'не певні — без рисок'), flush=True)
         if '--apply' in sys.argv:
