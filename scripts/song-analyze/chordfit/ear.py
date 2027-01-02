@@ -23,6 +23,7 @@ MOVE, VOC, FLOOR = .35, .5, -6.
 KEEP = .06                  # акорди тексту чути майже так само добре — лишаємо їх: у навчальних піснях це точніше за «завжди слух»
 FLIP = 2.                   # мажор чи мінор того самого акорду: терції часто не чути (відкриті квінти) — тоді вірить тексту
 ALIEN = 3.                  # акорд чужий і тексту, і тональності: лише коли звучить безсумнівно
+TORN = .1                  # акорди тексту світяться не підряд частіше — у тексті бракує акордів на частині рядків
 SURE = .55                  # чутно гірше — у доріжках майже тиша: там не вгадуємо, лишається текст
 
 
@@ -510,6 +511,25 @@ def slided(J, wa, l, ln):
     return wordsure.rows(l, ln, wa, [r if sum(map(len, r)) == len(W[i]) else [] for i, r in enumerate(rows)])
 
 
+def ragged(rows):
+    """Яка частка акордів проходів світиться не підряд: без номера або номер не наступний за попереднім. rows — [[номер чи None…] проходу…]."""
+    bad = n = 0
+    for r in rows:
+        for a, b in zip([-1, *r], r): n += 1; bad += b is None or b != (a if a is not None else -9) + 1
+    return bad / n if n else 0.
+
+
+def number(row, seq, per, late):
+    """Проходу з власними акордами — номери акордів тексту: та сама назва в тому самому місці частини (± пів такту). Немає такого — без номера:
+    чужий номер світив би інший рядок. Довший прохід може піти по ще одному колу. row, seq — [[крок, назва]…]. → [номер чи None…]"""
+    out, j, base = [], -1, 0
+    for t, n in row:
+        if j == len(seq) - 1 and j > 0 and seq[0][1] == n and not late(t): j, base = -1, t - seq[0][0]
+        q = min((x for x in range(j + 1, len(seq)) if seq[x][1] == n and abs(seq[x][0] + base - t) <= per / 2), key=lambda x: abs(seq[x][0] + base - t), default=None)
+        out.append(q); j = j if q is None else q
+    return out
+
+
 def late(vo, si, t, near=1.5):
     """Чи співають біля миті t другу половину частини: тоді перший акорд частини світити не можна — він стоїть над її початком."""
     w = [x[2] for x in (vo or {}).get('wa', []) if x[1] == si]; now = [x[2] for x in (vo or {}).get('wa', []) if x[1] == si and abs(x[0] - t) < near]
@@ -621,16 +641,14 @@ def main(D):
         names = [x[1] for x in seqs[si]]
         if own[k] is None: c += [[T(a + t), n, j] for j, (t, n) in enumerate(seqs[si]) if a + t < b]
         else:
-            j = -1
-            for t, n in row:
-                if j == len(names) - 1 and names[0] == n and len(names) > 1 and not late(vo, si, T(a + t)): j = -1   # ще одне коло тих самих акордів
-                q = next((x for x in range(j + 1, len(names)) if names[x] == n), None); c.append([T(a + t), n] + ([q] if q is not None else [])); j = j if q is None else q
+            c += [[T(a + t), n] + ([] if q is None else [q]) for (t, n), q in zip(row, number(row, seqs[si], per, lambda t: late(vo, si, T(a + t))))]
     was, now = lit(J['c'], S, mid, rot), lit(c, S, mid, rot); good = {}
     for k, (si, a, b) in enumerate(runs):
         if b > a: w = good.setdefault(si, [0., 0., 0]); ok = ~F['mute'][a:b]; w[0] += float(was[a:b][ok].sum()); w[1] += float(now[a:b][ok].sum()); w[2] += int(ok.sum())
     part_ = {k: [w[0] / max(1, w[2]), w[1] / max(1, w[2]), w[2]] for k, w in good.items()}
     same = {p['si'] for p in P if p['toks'] and p['si'] in seqs and [state(x) for x in p['toks']] == [state(x) for _, x in seqs[p['si']]]}   # ті самі акорди — лишається тільки час
-    take = {k for k, (w, n, m) in part_.items() if k >= 0 and m >= per and (n >= SURE and w < n - KEEP or k in same and w <= n)}; lines = retext(P, runs, seqs, e, J.get('song') or {}, take, per, ears); take &= set(lines)
+    torn = {si: ragged([[x[2] if len(x) > 2 else None for x in sorted(J['c'], key=lambda x: x[0]) if p['t0'] - .3 <= x[0] < p['t1'] - .3] for p in P if p['si'] == si]) for si in part_}
+    take = {k for k, (w, n, m) in part_.items() if k >= 0 and m >= per and (n >= SURE and (w < n - KEEP or w <= n and torn.get(k, 0) > TORN) or k in same and w <= n)}; lines = retext(P, runs, seqs, e, J.get('song') or {}, take, per, ears); take &= set(lines)
     # решта частин: акорди ті самі, але місце над словом — за записом, якщо склади в ньому чути
     if ears:
         stay = {}

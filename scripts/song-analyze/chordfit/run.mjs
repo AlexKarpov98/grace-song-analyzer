@@ -57,11 +57,12 @@ const heardWords = id => {
   return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && fs.existsSync(`${d}/${x}/words.json`)).map(x => JSON.parse(fs.readFileSync(`${d}/${x}/words.json`, 'utf8')).flatMap(s => s.w || []));
 };
 // Літери, які чути в записах служіння (ukear.py), і зсув кожного запису відносно доріжок: [[файл, с]…]
-const heardLetters = (id, base) => {
+// Зсув запису — у часі розмітки, як і відступ самих доріжок (delay_ms): одне від одного не віднімаємо
+const heardLetters = id => {
   const d = path.join(process.env.GRACE_WORK || path.join(process.env.HOME || '', '.grace-analyzer/work'), 'align', `svc-${id}`);
   if (!fs.existsSync(d)) return [];
   const ms = new Map(d1(['--command', `SELECT id, delay_ms ms FROM tg_audio WHERE song_id = ${id} AND channel = 'drive' AND delay_ms <> 0`])[0].results.map(x => [x.id, x.ms]));
-  return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && ms.has(+x.slice(1)) && fs.existsSync(`${d}/${x}/uk.npz`)).map(x => [`${d}/${x}/uk.npz`, (ms.get(+x.slice(1)) - base) / 1000]);
+  return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && ms.has(+x.slice(1)) && fs.existsSync(`${d}/${x}/uk.npz`)).map(x => [`${d}/${x}/uk.npz`, ms.get(+x.slice(1)) / 1000]);
 };
 const W = s => M.sectionWords(s).map(w => w.text).join(' ');
 const inPart = (mt, t) => mt.m.findLast(x => x[0] <= t + 0.05)?.[1];
@@ -253,7 +254,7 @@ for (const id of ids) {
       }
       secs.forEach((s, si) => { if (s) song[si] = s.lines; });
       const files = st.map(x => { const own = TRACKS && path.join(TRACKS, path.basename(x[2])); return [own && fs.existsSync(own) ? own : `${D}/st/${x[0]}.mp3`, x[1], x[2], x[0]]; });
-      fs.writeFileSync(`${D}/ear-in.json`, JSON.stringify({ passes: H.passes, c: mt.c, time: meta.time, bpm: meta.bpm, files, song, ears: heardLetters(id, st[0]?.[1] || 0), words: B1.map(s => M.sectionWords(s).map(w => w.text)), wa: mt.wa, l: mt.l, ln: mt.ln }));
+      fs.writeFileSync(`${D}/ear-in.json`, JSON.stringify({ passes: H.passes, c: mt.c, time: meta.time, bpm: meta.bpm, files, song, ears: heardLetters(id), words: B1.map(s => M.sectionWords(s).map(w => w.text)), wa: mt.wa, l: mt.l, ln: mt.ln }));
       sh(PY, ['-I', `${HERE}/ear.py`, D], env);
       const E = JSON.parse(fs.readFileSync(`${D}/ear.json`, 'utf8')), next = putEar(body, B1.map(s => s.name), E.text), B2 = M.parseSong(next);
       say(`   на слух (${E.grid}): світиться те, що звучить — ${Math.round(E.was * 100)}%, може — ${Math.round(E.now * 100)}%`);
