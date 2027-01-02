@@ -192,8 +192,19 @@ def usual(ns):
     return max(sorted(set(ns)), key=lambda n: (sum(abs(x - n) <= 1 for x in ns), -n))
 
 
-def together(F, runs, per, voc=None, m=None, alone=12., sung=(), low_=()):
-    """sung — частини зі словами: їхня довжина — звичайна, а не найбільша.
+def spans(runs, wa, e, words):
+    """Скільки кроків від початку проходу до останнього слова частини — {частина: медіана проходів, де є і перше, і останнє слово}."""
+    o = {}
+    for si, a, b in runs:
+        if si < 0 or b <= a or len(words[si]) < 2: continue
+        A, Z = float(e[a]), float(e[min(b, len(e) - 1)]); w = {x[2]: x[0] for x in wa if x[1] == si and A - 1.5 <= x[0] < Z}
+        if 0 in w and len(words[si]) - 1 in w: o.setdefault(si, []).append(int(np.searchsorted(e, w[len(words[si]) - 1])) - a)
+    return {si: int(np.median(v)) for si, v in o.items()}
+
+
+def together(F, runs, per, voc=None, m=None, alone=12., sung=(), low_=(), need=None):
+    """sung — частини зі словами: їхня довжина — звичайна, а не найбільша; need — але не коротша, ніж співаються її слова (spans): повтор, обрізаний
+    наступною міткою, частину не вкорочує.
     Акорди кожної частини — одні на всі повтори; прохід, де грають певно інше, має свої. → ({частина: [(крок, основа, мінор, бас)]}, [свої акорди проходу чи None])"""
     E = emit(F, m)
     if voc: E = E - VOC * np.array([j not in voc for j in range(24)])
@@ -203,7 +214,7 @@ def together(F, runs, per, voc=None, m=None, alone=12., sung=(), low_=()):
     for k, (si, a, b) in enumerate(runs):
         if b > a: by.setdefault(si, []).append(k)
     for si, ks in by.items():
-        ln = [runs[k][2] - runs[k][1] for k in ks]; n = usual(ln) if si in sung else max(ln); S = np.zeros((n, 24)); c = np.zeros(n); v = {x: np.zeros((n,) + F[x].shape[1:]) for x in KEYS}
+        ln = [runs[k][2] - runs[k][1] for k in ks]; n = usual([x for x in ln if x >= (need or {}).get(si, 0)] or [max(ln)]) if si in sung else max(ln); S = np.zeros((n, 24)); c = np.zeros(n); v = {x: np.zeros((n,) + F[x].shape[1:]) for x in KEYS}
         for k in ks:
             a, b = runs[k][1], min(runs[k][2], runs[k][1] + n); w = (~F['mute'][a:b]).astype(float); S[:b - a] += E[a:b] * w[:, None]; c[:b - a] += w
             for x in KEYS: v[x][:b - a] += F[x][a:b] * w.reshape((-1,) + (1,) * (F[x].ndim - 1))
@@ -659,7 +670,7 @@ def main(D):
             vo['l'], vo['ln'] = slided(J, vo['wa'], J.get('l') and [x for x in vo['l'] if out_(x)], J.get('ln') and [x for x in vo['ln'] if out_(x)]); vo['moved'] += len(gone)
         if gone or runs != was: started(P, vo['wa']); print(f'повтори зведено: слова переставлено {len(gone)}, межі пересунуто {sum(x != y for x, y in zip(runs, was))}')
     if vo: prolong(vo, ears)
-    part, own = together(F, runs, per, voc, sung={p['si'] for p in P if p['words']}, low_={((r + rot) % 12, q, (b + rot) % 12) for r, q, b in (state(c) for c in text if state(c))}); S = emit(share(F, runs)); mid = (e[:-1] + e[1:]) / 2
+    part, own = together(F, runs, per, voc, sung={p['si'] for p in P if p['words']}, low_={((r + rot) % 12, q, (b + rot) % 12) for r, q, b in (state(c) for c in text if state(c))}, need=spans(runs, vo['wa'], e, J['words']) if vo else None); S = emit(share(F, runs)); mid = (e[:-1] + e[1:]) / 2
     flat = [(si, [x for x in part[si]]) for si in part]; name = namer(text, [((r - rot) % 12, q, (b - rot) % 12) for _, s in flat for _, r, q, b in s])
     N = lambda r, q, b: name(((r - rot) % 12, q, (b - rot) % 12)); T = lambda k: round(float(e[min(k, len(e) - 1)]), 2)
     seqs = {}
