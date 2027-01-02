@@ -542,6 +542,41 @@ def started(P, wa):
         if t: p['first'] = min(t)
 
 
+def skipped(J, src, near=.4, sure=.75, heard=.35):
+    """Частину заспівали, а в розмітці такого проходу немає: після останнього слова — довге місце без слів (чи ціла частина без слів), а в записі там
+    усі слова іншої частини в тому самому ритмі, що й у її відомому проході. Додаємо прохід зі словами й акордами того відомого. src — як у wordsure.fill.
+    → [(сек, частина)…]; J['passes'], J['wa'], J['c'] змінено на місці."""
+    W, P, new = J.get('words') or [], J['passes'], []; wa = J['wa'] = [list(w) for w in J.get('wa') or []]; full = {}
+    inside = lambda p: sorted([w for w in wa if w[1] == p['si'] and p['t0'] - .7 <= w[0] < p['t1'] - .05], key=lambda w: w[2])
+    for p in P:
+        w = inside(p)
+        if p['si'] >= 0 and len(W[p['si']]) >= 6 and [x[2] for x in w] == list(range(len(W[p['si']]))): full.setdefault(p['si'], (p, w))
+    k = 0
+    while k < len(P) and len(new) < 12:
+        p = P[k]; w = [x[0] for x in wa if p['t0'] - .7 <= x[0] < p['t1'] - .05]; a = max(w) + .25 if w else p['t0']; b = p['t1']; best = None
+        if (p.get('words') and not w) or b - a < 6: k += 1; continue
+        for si, (q, f) in full.items():
+            n = len(f)
+            if f[-1][0] - f[0][0] > b - a + .5: continue
+            for em, off, align in src:
+                if a - off < 0: continue
+                r = align(W[si], a - off, b + .5 - off) or []
+                if len(r) != n: continue
+                d = [x['t'] + off - y[0] if x else None for x, y in zip(r, f)]; known = sorted(x for x in d if x is not None)
+                if len(known) < .8 * n: continue
+                mid = known[len(known) // 2]; ok = sum(x is not None and abs(x - mid) < near for x in d) / n; c = sum(x['p'] if x else 0 for x in r) / n
+                if ok >= sure and c >= heard and a - .3 <= f[0][0] + mid and f[-1][0] + mid < b + .3 and (best is None or ok * c > best[0]): best = ok * c, si, q, f, mid
+        if not best: k += 1; continue
+        _, si, q, f, d = best; t0 = max(p['t0'], a - .2, q['t0'] + d); end = min(b, max(f[-1][0] + d + .6, q['t1'] + d)); add = {**q, 't0': t0, 't1': b, 'last': True, 'first': f[0][0] + d, 'hint': []}; add.pop('ws', None); add.pop('we', None)
+        tail = [{**p, 't0': end, 't1': b}] if not p.get('words') and b - end >= 6 else []
+        if tail: add['t1'] = end
+        else: end = b
+        P[k:k + 1] = ([{**p, 't1': t0}] if t0 - p['t0'] > 1 else []) + [add] + tail; wa += [[round(x[0] + d, 2), *x[1:]] for x in f]
+        J['c'] = sorted([x for x in J['c'] if not t0 - .3 <= x[0] < end - .3] + [[round(x[0] + d, 2), *x[1:]] for x in J['c'] if q['t0'] - .3 <= x[0] < q['t1'] - .3 and t0 - .3 <= x[0] + d < end - .3], key=lambda x: x[0])
+        new.append((round(t0, 2), si)); k = next(i for i, x in enumerate(P) if x is add)
+    wa.sort(key=lambda x: x[0]); return new
+
+
 def voiced(J, ears):
     """Час слів: чого в розмітці бракує — додаємо з записів, решту звіряємо (wordsure). → {'wa', 'l', 'ln'} або None"""
     import ukear, wordsure
@@ -564,11 +599,13 @@ def voiced(J, ears):
             if x: em, off = ears[n]; ears[n] = (em, off - x); print(f'зсув запису {off:+.2f} → {off - x:+.2f} с')
     src = [(em, off, lambda t, a, b, em=em: ukear.align(t, a, b, em)) for em, off in ears]
     if not W or not src: return None
+    more = skipped(J, src)
+    if more: print('співають, а в розмітці не було: ' + ', '.join(f'частина {si + 1} о {t:.0f} с' for t, si in more))
     marks = [[p['t0'], p['si']] for p in J['passes']] + [[J['passes'][-1]['t1'], -1]]; h = .3
     wa, n = wordsure.fill(J.get('wa') or [], W, marks, src, h); wa, n2 = wordsure.lend(wa, W, marks, src, h); n += n2; wa, m = wordsure.seams(wa, W, src, h); wa, k = wordsure.settle(wa, [wordsure.listen(wa, W, *x) for x in src], h)
     l, ln = slided(J, wa, J.get('l'), J.get('ln'))
     started(J['passes'], wa)
-    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'moved': k + (len(wa) if d else 0)}
+    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'found': len(more), 'moved': k + (len(wa) if d else 0)}
 
 
 def main(D):
@@ -664,7 +701,7 @@ def main(D):
         more = retext(P, runs, stay, e, J.get('song') or {}, set(stay), per, ears)
     else: more = {}
     o, m = blend(P, runs, c, J['c'], take, e); tot = [sum(w[i] for w in good.values()) / max(1, sum(w[2] for w in good.values())) for i in (0, 1)]
-    json.dump({'c': o, 'm': m, 'words': vo, 'take': sorted(take), 'text': {str(k): v for k, v in sorted({**more, **{k: lines[k] for k in take}}.items())}, 'seq': {str(k): [x[1] for x in v] for k, v in seqs.items() if k >= 0}, 'own': sum(x is not None for x in own),
+    json.dump({'c': o, 'm': m, 'si': [p['si'] for p in P], 'words': vo, 'take': sorted(take), 'text': {str(k): v for k, v in sorted({**more, **{k: lines[k] for k in take}}.items())}, 'seq': {str(k): [x[1] for x in v] for k, v in seqs.items() if k >= 0}, 'own': sum(x is not None for x in own),
                'rot': rot, 'grid': src, 'was': round(tot[0], 3), 'now': round(tot[1], 3), 'part': {str(k): [round(v[0], 3), round(v[1], 3), v[2]] for k, v in part_.items() if k >= 0}}, open(f'{D}/ear.json', 'w'), ensure_ascii=False)
 
 

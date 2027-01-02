@@ -258,12 +258,14 @@ for (const id of ids) {
       sh(PY, ['-I', `${HERE}/ear.py`, D], env);
       const E = JSON.parse(fs.readFileSync(`${D}/ear.json`, 'utf8')), next = putEar(body, B1.map(s => s.name), E.text), B2 = M.parseSong(next);
       say(`   на слух (${E.grid}): світиться те, що звучить — ${Math.round(E.was * 100)}%, може — ${Math.round(E.now * 100)}%`);
-      if (E.words && (E.words.add || E.words.moved)) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   слова за записом: додано ${E.words.add}, пересунуто ${E.words.moved}`); }
-      if (next !== body && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && (E.take.includes(i) || K(s) === K(B1[i])))) {
+      const found = E.words?.found || 0;   // проходи, яких у розмітці не було: слова, акорди й мітки — лише разом
+      if (E.words && !found && (E.words.add || E.words.moved)) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   слова за записом: додано ${E.words.add}, пересунуто ${E.words.moved}`); }
+      if ((next !== body || found) && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && (E.take.includes(i) || K(s) === K(B1[i])))) {
         if (Object.keys(E.text).length > E.take.length) say(`   акорди над складами, які чути в записі: частин ${Object.keys(E.text).length}`);
         for (const si of E.take) say(`   акорди зі звуку: ${B1[si].name} — ${K(B1[si]) || '—'} → ${E.seq[si].join(' ')} (${Math.round(E.part[si][0] * 100)}% → ${Math.round(E.part[si][1] * 100)}%)`);
         const end = mt.m.at(-1)?.[1] === -1 ? [mt.m.at(-1)] : []; ear = E; body = next; B1 = B2;
-        mt.c = E.c; mt.m = [...E.m.map((t, k) => [t, H.passes[k].si]), ...end.filter(x => x[0] > E.m.at(-1))]; mt.s = M.sheetPrints(B1);
+        if (found) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   додано проходів, які співають: ${found}`); }
+        mt.c = E.c; mt.m = [...E.m.map((t, k) => [t, E.si[k]]), ...end.filter(x => x[0] > E.m.at(-1))]; mt.s = M.sheetPrints(B1);
       }
     } catch (ex) { say('   на слух:', String(ex.stderr || ex).trim().split('\n').pop()); }
     fs.rmSync(`${D}/st`, { recursive: true, force: true });
