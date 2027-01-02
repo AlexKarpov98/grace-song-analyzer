@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { ownNo, flatB, toFlatB, chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
+import { ownNo, splitSung, flatB, toFlatB, chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -48,6 +48,8 @@ const d1 = (args) => {
   const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'grace-db', '--remote', '--json', ...args], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
   return JSON.parse(out.slice(out.indexOf('[')));
 };
+// Що вміє застосунок, який прийме зміни: без хмари пишемо в базу самі
+const can = x => { if (!LDB || process.env.GRACE_CAN) return true; try { return LDB.prepare('SELECT 1 FROM can WHERE key = ?').all(x).length > 0; } catch { return false; } };
 const sh = (cmd, a, env = {}) => execFileSync(cmd, a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
 
 // Слова записів служіння, які вже розпізнав service.py: [[[сек, кінець, слово]…]…]
@@ -285,6 +287,18 @@ for (const id of ids) {
     }
     if (s1 < s0 && !ear) { say(`— новий час гірший за той, що є (акордів на місці: ${s0} → ${s1}), тож лишили як було`); continue; }
     const m0t = m0.timing.mt;
+    // ── 4е. Частину, яку в якомусь проході співають не всю, — на дві: текст, порядок, англійська, час. Текст людини й підтверджене не чіпаємо;
+    // у хмарі — лише коли застосунок приймає порядок і англійську разом із текстом (таблиця can)
+    let parts = null;
+    if (!TIME && !m0.hand && !m0.ok && !['claude', 'hand'].includes(m0.timing.mt.src) && !m0.timing.mt.by && !m0.sbg && !m0.lvb && can('parts')) try {
+      parts = splitSung({ body, order: meta.order, en: meta.en, en_sub: meta.en_sub, timing: meta.timing }, si => (B1[si] ? M.sectionWords(B1[si]).length : -1));
+      const B2 = parts && M.parseSong(parts.body);
+      if (parts && B2.map(W).join(' ') === B1.map(W).join(' ')) {
+        for (const [was, now] of parts.made) say(`   співають не всю — поділено: ${was} → ${now.join(' + ')}`);
+        body = parts.body; B1 = B2; meta.order = parts.order; meta.en = parts.en; Object.assign(mt, parts.timing.mt, { s: M.sheetPrints(B2) });
+        for (const k of Object.keys(meta.timing)) if (k !== 'mt') { if (parts.timing[k] !== meta.timing[k] && parts.timing[k]?.s) parts.timing[k].s = M.sheetPrints(B2); meta.timing[k] = parts.timing[k]; }
+      } else parts = null;
+    } catch (ex) { parts = null; say('   поділ частин:', String(ex.message || ex)); }
     const changed = body !== (SEED ? b0 : r.body || '') || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || ['ln', 'wa', 'l'].some(k => JSON.stringify(mt[k] || []) !== JSON.stringify(m0t[k] || []));
     for (const a of pr.adds || []) say(`   пропоную додати ${a.ch} (частина ${a.si + 1}, ${a.t.map(t => t.toFixed(1) + ' с').join(', ')}) — не вписано`);
     if (TIME) nt = mt.c.filter(x => !m0t.c.some(y => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
@@ -293,6 +307,7 @@ for (const id of ids) {
     const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : 'змін немає — акорди вже на місці'), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && 'розмітка за звуком', re && 'час акордів зібрано наново за звуком', grid && 'акорди на долях за кліком', ear && `акорди зі звуку — частин ${ear.take.length}, над складами — ${Object.keys(ear.text).length}`, np && `пропущені проходи ${np}`, loops.size && 'кола акордів на всю частину'].filter(Boolean).join(', ');
     let set = `json_set(meta, '$.timing.mt.c', json('${q(JSON.stringify(mt.c))}'), '$.timing.mt.m', json('${q(JSON.stringify(mt.m))}'), '$.timing.mt.s', json('${q(JSON.stringify(mt.s))}')${['wa', 'l'].filter(k => mt[k] && JSON.stringify(mt[k]) !== JSON.stringify(m0t[k])).map(k => `, '$.timing.mt.${k}', json('${q(JSON.stringify(mt[k]))}')`).join('')}${mt.ln && JSON.stringify(mt.ln) !== JSON.stringify(m0t.ln) ? `, '$.timing.mt.ln', json('${q(JSON.stringify(mt.ln))}')` : ''}`;
     if (m0.ok && !TIME) set += `, '$.ok.re', json('${q(JSON.stringify({ at: new Date().toISOString(), why: 'Акорди над складами за звуком треків: ' + what }))}')`;
+    if (parts) for (const [k, v] of [['$.order', meta.order], ['$.en', meta.en], ...Object.entries(meta.timing).filter(([k]) => k !== 'mt').map(([k, v]) => [`$.timing."${k}"`, v])]) if (v !== undefined) set += typeof v === 'string' ? `, '${k}', '${q(v)}'` : `, '${k}', json('${q(JSON.stringify(v))}')`;
     set += ')';
     if (TIME) set = `json_set(json_remove(${set}, '$.timing.mt.rt'), '$.timing.mt.au', '${new Date().toISOString()}')`;
     const g = [`id = ${id}`, `kind = 'song'`, `length(body) = ${[...(r.body || '')].length}`,

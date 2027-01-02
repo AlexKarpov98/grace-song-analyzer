@@ -759,6 +759,51 @@ def relay(J, wa, new):
     for p, q in zip(P, P[1:]): p['t1'] = q['t0']
 
 
+def mend(P, wa, ears, least=2, near=.5, full=.6):
+    """Рядок між почутими рядками того самого проходу, якого не розібрали: співають (мовлення не менше full від того самого рядка в іншому проході),
+    тож час слів — з того проходу, зсунутий за сусідніми словами. Тихо, сусідні слова розійшлись понад near с чи там чути щось інше — не чіпаємо. → (wa, [(с, частина, слів)…])"""
+    V = [(1 - np.exp(np.asarray(em[0])[:, em[3]].astype(np.float64)), em[1], off) for em, off in ears]; R = []; out = []
+    for p in P: R.append({w[2]: w[0] for w in wa if w[1] == p['si'] and p['t0'] - .7 <= w[0] < p['t1'] - .05} if p['si'] >= 0 and p.get('words') else {})
+    def talk(a, b): return [float(x.mean()) if len(x := v[max(0, int((a - off) / st)):max(0, int((b - off) / st))]) else 0. for v, st, off in V]
+    for k, p in enumerate(P):
+        at = R[k]; i = 0; n = p.get('words') or 0
+        while at and i < n:
+            if i in at: i += 1; continue
+            j = i
+            while j + 1 < n and j + 1 not in at: j += 1
+            best = None
+            for q, r in enumerate(R):
+                if q == k or P[q]['si'] != p['si'] or j - i + 1 < least or any(x not in r for x in range(i, j + 1)): continue
+                side = [max((x for x in at if x < i and x in r), default=None), min((x for x in at if x > j and x in r), default=None)]; d = [at[x] - r[x] for x in side if x is not None and min(abs(x - i), abs(x - j)) <= 8]
+                if not d or max(d) - min(d) > near: continue
+                t = [r[x] + d[0] + (d[-1] - d[0]) * (x - i + 1) / (j - i + 2) for x in range(i, j + 1)]
+                if t[0] < p['t0'] - .7 or t[-1] > p['t1'] - .05 or any(t[0] - .15 < w[0] < t[-1] + .15 for w in wa): continue
+                v = [a / max(1e-6, b) for a, b in zip(talk(t[0], t[-1] + .4), talk(r[i], r[j] + .4))]
+                if v and max(v) >= full and (best is None or len(d) > best[0]): best = (len(d), t)
+            if best: out.append((best[1][0], p['si'], j - i + 1)); wa = wa + [[round(t, 2), p['si'], x, .5] for x, t in zip(range(i, j + 1), best[1])]
+            i = j + 1
+    return sorted(wa, key=lambda w: w[0]), out
+
+
+def unsung(P, wa, ears, hush=.45, chat=2.):
+    """Прохід частини зі словами, де не чути жодного слова: там грають без співу (мовлення менше за hush звичайного) або вже говорять (понад chat разів більше).
+    Грають — це програш: безслівна частина з тими самими акордами (немає такої — лишаємо); говорять — частини немає (-1). Чути, та не розібрали, — не чіпаємо. → [(с, частина)…]"""
+    lit = [len({w[2] for w in wa if w[1] == p['si'] and p['t0'] - .7 <= w[0] < p['t1'] - .05}) for p in P]; out = []; R = []
+    for em, off in ears:
+        v = 1 - np.exp(np.asarray(em[0])[:, em[3]].astype(np.float64)); d = []
+        for p in P: x = v[max(0, int((p['t0'] + .3 - off) / em[1])):max(0, int((p['t1'] - .3 - off) / em[1]))]; d.append(float(x.mean()) if len(x) * em[1] > 1 else None)
+        sung = [x for x, p, n in zip(d, P, lit) if x is not None and p.get('words') and n > .6 * p['words']]
+        if len(sung) >= 3: R.append([x if x is None else x / max(1e-6, float(np.median(sung))) for x in d])
+    for k, p in enumerate(P):
+        r = [x[k] for x in R if x[k] is not None]
+        if p['si'] < 0 or not p.get('words') or lit[k] or not r or not (max(r) < hush or min(r) > chat and p['words'] >= 10): continue
+        same = next((q for q in P if q['si'] >= 0 and not q.get('words') and q['toks'] and [state(x) for x in q['toks']] == [state(x) for x in p['toks']]), None)
+        if not same and max(r) < hush: continue                                # грають, а такої частини без слів немає: хай акорди лишаються видні
+        out.append((p['t0'], p['si']))
+        p.update(si=same['si'] if same else -1, toks=same['toks'] if same else [], words=0, first=None); p.pop('ws', None); p.pop('we', None)
+    return out
+
+
 def voiced(J, ears):
     """Час слів: чого в розмітці бракує — додаємо з записів, решту звіряємо (wordsure). → {'wa', 'l', 'ln'} або None"""
     import ukear, wordsure
@@ -789,9 +834,13 @@ def voiced(J, ears):
     if laid:
         relay(J, wa2, laid); wa = wa2; print('слова за картою рядків: ' + ', '.join(f'частина {X[0][1] + 1} о {X[0][0]:.0f} с ({len(X)})' for X in laid) + (f'; не на місці стояло {len(out)}' if out else ''))
     wa = [w for j, w in enumerate(wa) if not any(w[1:3] == q[1:3] and w[0] - q[0] < .5 for q in wa[max(0, j - 3):j])]   # те саме слово двічі поспіль
+    wa, gap = mend(J['passes'], wa, ears)
+    if gap: print('рядки між почутими — за іншим проходом: ' + ', '.join(f'частина {si + 1} о {t:.0f} с ({c})' for t, si, c in gap))
     l, ln = slided(J, wa, J.get('l'), J.get('ln'))
+    hush = unsung(J['passes'], wa, ears)
+    if hush: print('не співають — програш: ' + ', '.join(f'частина {si + 1} о {t:.0f} с' for t, si in hush))
     started(J['passes'], wa)
-    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'found': len(more) + len(laid), 'moved': k + (len(wa) if d else 0)}
+    return {'wa': wa, 'l': l, 'ln': ln, 'add': n, 'found': len(more) + len(laid) + len(hush) + len(gap), 'moved': k + (len(wa) if d else 0)}
 
 
 def main(D):

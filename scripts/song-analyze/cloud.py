@@ -60,10 +60,11 @@ def pull(sid):
         if os.path.exists(path): os.remove(path)
         c = sqlite3.connect(path)
         c.executescript(f"""CREATE TABLE resources({', '.join(SONG)}); CREATE TABLE tg_audio({', '.join(AUDIO)});
-          CREATE TABLE meta(key, value); CREATE TABLE kv_cache(key, value);""")
+          CREATE TABLE meta(key, value); CREATE TABLE kv_cache(key, value); CREATE TABLE can(key);""")
         c.execute(f"INSERT INTO resources VALUES ({','.join('?' * len(SONG))})", [d['song'].get(k) for k in SONG])
         c.executemany(f"INSERT INTO tg_audio VALUES ({','.join('?' * len(AUDIO))})", [[a.get(k) for k in AUDIO] for a in d['audio']])
         c.execute("INSERT INTO meta VALUES ('stemchans', ?)", [d['stemchans']])
+        c.executemany('INSERT INTO can VALUES (?)', [[x] for x in d.get('can') or []])   # що застосунок приймає назад, крім тексту й розмітки
         c.commit(); c.close()
     if os.environ.get('GRACE_WORDS'): words_open()
 
@@ -112,10 +113,13 @@ def changes():
     c = sqlite3.connect(base_of())
     was = lambda path: c.execute('SELECT CAST(json_extract(meta, ?) AS TEXT) FROM resources', (path,)).fetchone()[0]
     out = {'was': {'body': b0, **{k: was(f'$.{k}') for k in ('hand', 'ok', 'ready')}}}
-    if b1 != b0: out['body'] = b1
+    if b1 != b0:
+        out['body'] = b1
+        for k in ('order', 'en'):                                     # частини поділено — порядок і англійська йдуть за текстом
+            if m1.get(k) != m0.get(k) and m1.get(k): out[k] = {'was': was(f'$.{k}'), 'now': m1[k]}
     tm = {k: {'was': was(f'$.timing."{k}"'), 'now': t1[k]} for k in t1 if t1[k] != t0.get(k)}
     if os.environ.get('GRACE_WORDS'):   # лише слайди: у розмітку, що вже є, — частини й рядки; текст, акорди й зсув записів — як були
-        out.pop('body', None); d1 = d0
+        [out.pop(k, None) for k in ('body', 'order', 'en')]; d1 = d0
         tm = {k: {**v, 'now': words_only(t0.get(k), v['now'])} for k, v in tm.items() if (k in t0 or k == 'mt') and v['now'].get('lines') == 'service' and v['now'].get('ln') != (t0.get(k) or {}).get('ln')}
     if tm: out['timing'] = tm
     if m1.get('az') != m0.get('az') and m1.get('az'): out['az'] = m1['az']

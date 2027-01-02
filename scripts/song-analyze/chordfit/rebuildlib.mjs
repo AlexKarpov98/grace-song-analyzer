@@ -295,3 +295,101 @@ export const ownNo = (c, m, n) => c.map(x => {
   const k = m.findLastIndex(y => y[0] <= x[0] + 0.05), si = m[Math.max(0, k)]?.[1];
   return si >= 0 && x[2] >= n[si] ? x.slice(0, 2) : x;
 });
+
+// ── Частину в якомусь проході співають не всю — у тексті це дві частини ──
+const PART = /^\[([^\]\n]{3,})\][ \t]*$/, CHRD = /\[([^\]\n]+)\]/g, bareCh = l => l.replace(CHRD, ''), norm = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const wordsIn = l => bareCh(l).split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+/** Текст пісні частинами: [{ name, lines }] (рядки — як є). null — є рядки до першої назви. */
+function partsOf(text) {
+  const P = [];
+  for (const l of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    const h = PART.exec(l); if (h && !/^[A-H][#b]?(m|maj|sus|add|dim|aug|\d|\/|$)/.test(h[1])) P.push({ name: h[1], lines: [] }); else if (P.length) P.at(-1).lines.push(l); else if (l.trim()) return null;
+  }
+  for (const p of P) while (p.lines.length && !p.lines.at(-1).trim()) p.lines.pop();
+  return P.map((p, i) => ({ ...p, n: P.slice(0, i).filter(q => q.name === p.name).length }));   // n — котра з такою самою назвою
+}
+const joinP = P => P.map(p => [`[${p.name}]`, ...p.lines].join('\n')).join('\n\n');
+const kindOf = n => { const m = /^(.+?)\s*[\d.]*\s*(?:\((.+?)\s*[\d.]*\))?$/.exec(n); return m ? [m[1], m[2] || ''] : [n, '']; };
+
+/**
+ * Поділ частин за тим, що співають. song — { body, order, en, en_sub, timing }, count(si) — скільки слів у частині бачить застосунок.
+ * Межа — лише між рядками й лише там, де в якомусь проході слова по один бік чути, а по другий немає жодного (≥ 4 слів і помітна частка всіх проходів). Кожен прохід
+ * отримує ті шматки, які в ньому співають; слова, рядки й акорди йдуть за своїм шматком. Англійську вкладку ділимо там само; куди її різати, не ясно —
+ * частину не чіпаємо. → { body, order, en, timing, made: [[стара назва, нові назви]] } або null
+ */
+export function splitSung(song, count, least = 4) {
+  const P = partsOf(song.body), mt = song.timing?.mt; if (!P || !mt?.wa?.length) return null;
+  const sung = P.map(p => p.lines.map((l, i) => [i, wordsIn(l)]).filter(([i, n]) => n && !/\||^\s*\(/.test(p.lines[i])));
+  const pre = sung.map(r => { let n = 0; return [...r.map(([, k]) => (n += k) - k), n]; });
+  const win = (rec, k) => [rec.m[k][0] - 0.5, (rec.m[k + 1]?.[0] ?? 1e9) - 0.05];
+  const lit = (rec, k, key = 'wa') => { const [a, b] = win(rec, k); return new Set((rec[key] || []).filter(x => x[1] === rec.m[k][1] && x[0] >= a && x[0] < b).map(x => x[2])); };
+  const E = song.en ? partsOf(song.en) : []; if (!E) return null;
+  const cuts = new Map();                                             // частина → номери рядків, з яких починаються нові шматки
+  P.forEach((p, si) => {
+    const L = sung[si].length; if (L < 2 || pre[si][L] !== count(si) || /\)\s*\(/.test(p.name)) return;
+    const rows = mt.m.map((x, k) => (x[1] === si ? lit(mt, k) : null)).filter(s => s?.size).map(s => sung[si].map((_, j) => { let n = 0; for (let w = pre[si][j]; w < pre[si][j + 1]; w++) n += s.has(w); return n; }));
+    const at = [0, L];
+    for (let q = 0; q < 2; q++) {
+      const gain = Array(L).fill(0);
+      for (const r of rows) for (let b = 1; b < at.length; b++) {
+        const u = at[b - 1], v = at[b]; if (!r.slice(u, v).some(Boolean)) continue;   // цього шматка в проході немає зовсім
+        let x = u; while (!r[x]) x++; let y = v; while (!r[y - 1]) y--;
+        if (x > u && pre[si][x] - pre[si][u] >= least) gain[x] += pre[si][x] - pre[si][u];
+        if (y < v && pre[si][v] - pre[si][y] >= least) gain[y] += pre[si][v] - pre[si][y];
+      }
+      if (L > 3) gain.forEach((_, c) => { if (at.some(x => Math.abs(x - c) === 1)) gain[c] = 0; });   // частини з одного рядка не робимо
+      const c = gain.indexOf(Math.max(...gain)); if (!gain[c] || gain[c] < 0.15 * rows.length * pre[si][L]) break;
+      at.push(c); at.sort((a, b) => a - b);
+    }
+    if (at.length > 2) cuts.set(si, at.slice(1, -1));
+  });
+  // Англійська: стільки ж рядків — там само; інакше — за парою рядка, з якого починається шматок
+  const sub = new Map(Object.entries(song.en_sub || {}).map(([k, v]) => [norm(k), norm(String(Array.isArray(v) ? v[0] : v?.en ?? v).split(' / ')[0])])), enCut = new Map();
+  for (const [si, at] of cuts) {
+    const e = E.find(x => x.name === P[si].name && x.n === P[si].n); if (!e || !e.lines.some(l => wordsIn(l))) continue;
+    const rows = e.lines.map((l, i) => i).filter(i => wordsIn(e.lines[i])); let from = 0;
+    const c = at.map(j => { if (rows.length === sung[si].length) return rows[j]; const k = sub.get(norm(bareCh(P[si].lines[sung[si][j][0]]))); const i = k ? rows.find(x => x > from && norm(bareCh(e.lines[x])) === k) : undefined; if (i != null) from = i; return i; });
+    if (c.some(x => x == null)) cuts.delete(si); else enCut.set(e, c);
+  }
+  if (!cuts.size) return null;
+  // Рядок самих акордів над словами — зі своїм рядком; порожній — межа
+  const cutLines = (lines, at) => { const b = [0, ...at.map(i => { while (i > 0 && lines[i - 1].trim() && !wordsIn(lines[i - 1])) i--; return i; }), lines.length]; return b.slice(1).map((y, q) => { const x = lines.slice(b[q], y); while (x.length && !x[0].trim()) x.shift(); while (x.length && !x.at(-1).trim()) x.pop(); return x; }); };
+  const nChords = lines => lines.reduce((n, l) => n + [...l.matchAll(CHRD)].length, 0);
+  const next = [], first = [], bits = [];
+  P.forEach((p, si) => { const pc = cuts.has(si) ? cutLines(p.lines, cuts.get(si).map(j => sung[si][j][0])) : [p.lines]; first.push(next.length); bits.push(pc.map(nChords)); pc.forEach(lines => next.push({ name: p.name, lines, si })); });
+  const split = new Set([...cuts.keys()].map(si => kindOf(P[si].name).join('|'))), num = {}, names = P.map(() => []);
+  for (const x of next) { const k = kindOf(x.name); if (split.has(k.join('|'))) { const n = num[k.join('|')] = (num[k.join('|')] || 0) + 1; x.name = `${k[0]} ${n}${k[1] ? ` (${k[1]} ${n})` : ''}`; } names[x.si].push(x.name); }
+  const word0 = si => [0, ...(cuts.get(si) || []).map(j => pre[si][j])], line0 = si => [0, ...(cuts.get(si) || [])], ch0 = si => bits[si].map((_, q) => bits[si].slice(0, q).reduce((a, b) => a + b, 0));
+  const piece = (z, n) => z.findLastIndex(x => x <= n), had = new Map();
+  const go = (rec, key) => {
+    if (!Array.isArray(rec?.m)) return rec;
+    const at = k => { const si = rec.m[k][1], z = word0(si), on = [...lit(rec, k), ...lit(rec, k, 'l'), ...lit(rec, k, 'wd')].map(w => piece(z, w)); return on.length ? z.map((_, q) => q).filter(q => on.includes(q)) : z.map((_, q) => q); };
+    const m = [], c = [], shift = key => rec[key] && rec[key].map(x => { if (!(x[1] >= 0)) return x; const z = key === 'ln' ? line0(x[1]) : word0(x[1]), q = piece(z, x[2]); return [x[0], first[x[1]] + q, x[2] - z[q], ...x.slice(3)]; });
+    const C = [...(rec.c || [])].sort((a, b) => a[0] - b[0]), head = rec.m.length ? rec.m[0][0] - 0.35 : 1e9; c.push(...C.filter(x => x[0] < head));
+    rec.m.forEach(([t, si, ...rest], k) => {
+      const end = rec.m[k + 1] ? rec.m[k + 1][0] - 0.35 : 1e9, mine = C.filter(x => x[0] >= t - 0.35 && x[0] < end);
+      if (!(si >= 0) || !cuts.has(si)) { m.push([t, si >= 0 ? first[si] : si, ...rest]); if (si >= 0) had.set(`${key}${k}`, [first[si]]); c.push(...mine); return; }
+      const use = at(k), z = word0(si), w = [...(rec.wa || []), ...(rec.l || [])].filter(x => x[1] === si && x[0] >= win(rec, k)[0] && x[0] < win(rec, k)[1]), g = ch0(si); had.set(`${key}${k}`, use.map(q => first[si] + q));
+      use.forEach((q, n) => {
+        if (!n) { m.push([t, first[si] + q, ...rest]); return; }
+        const i = piece(z, z[q]), tw = Math.min(...w.filter(x => piece(z, x[2]) === i).map(x => x[0])), last = Math.max(t, ...w.filter(x => piece(z, x[2]) < i).map(x => x[0])), tc = mine.find(x => x[2] >= g[q])?.[0] ?? 1e9, pc = mine.findLast(x => x[2] < g[q])?.[0] ?? t;
+        const sure = Number.isFinite(tw) ? tw : t + ((rec.m[k + 1]?.[0] ?? t + 4 * z.length) - t) * q / z.length;
+        m.push([Math.round(Math.max(Math.min(sure - 0.35, tc - 0.02), Math.min(pc + 0.02, sure - 0.05), last + 0.05, m.at(-1)[0] + 0.1) * 100) / 100, first[si] + q, ...rest]);
+      });
+      for (const x of mine) { if (x[2] == null) { c.push(x); continue; } const q = piece(g, x[2]); c.push(m.findLast(y => y[0] <= x[0] + 0.35)?.[1] === first[si] + q || m.findLast(y => y[0] <= x[0])?.[1] === first[si] + q ? [x[0], x[1], x[2] - g[q], ...x.slice(3)] : x.slice(0, 2)); }
+    });
+    const out = { ...rec, m, ...(rec.c ? { c } : {}) }; for (const f of ['wa', 'wd', 'l', 'ln']) if (Array.isArray(rec[f])) out[f] = shift(f);
+    return out;
+  };
+  const same = r => JSON.stringify(r?.s?.map(x => x[0])) === JSON.stringify(P.map(p => p.name)), timing = { ...song.timing };
+  for (const k of Object.keys(timing)) if (k === 'mt' || same(timing[k])) timing[k] = go(timing[k], k);
+  // Порядок: скільки проходів стоїть, стільки й у розмітці — кожному свої шматки; інакше всі підряд
+  let seen = {}; const list = String(song.order || '').split(',').map(x => x.trim()).filter(Boolean).map(x => { const r = /^(.*?)(?:\s*×\s*(\d+))?$/.exec(x); return [r[1], Number(r[2] || 1)]; });
+  const runs = P.map((_, si) => mt.m.map((x, k) => (x[1] === si ? had.get(`mt${k}`) : null)).filter(Boolean)), seq = list.flatMap(([n, t]) => { const si = P.findIndex(p => p.name === n); if (si < 0) return Array(t).fill(n);
+    const times = list.reduce((a, [y, b]) => a + (y === n ? b : 0), 0); return Array.from({ length: t }, () => { const u = seen[si] = (seen[si] ?? -1) + 1; return times === runs[si].length ? runs[si][u].map(j => next[j].name) : names[si]; }).flat(); });
+  // Дві частини з однаковою назвою за порядком не розрізнити — тоді він з розмітки
+  const twins = P.some(p => p.n && split.has(kindOf(p.name).join('|'))), played = twins ? mt.m.flatMap((x, k) => (had.get(`mt${k}`) || []).map(j => next[j].name)) : seq;
+  const order = played.reduce((o, n) => { if (o.at(-1)?.[0] === n) o.at(-1)[1]++; else o.push([n, 1]); return o; }, []).map(([n, t]) => (t > 1 ? `${n} ×${t}` : n)).join(', ');
+  const en = E.length ? joinP(E.flatMap(e => { const si = P.findIndex(p => p.name === e.name && p.n === e.n); if (si < 0) return [e]; const c = enCut.get(e); return c ? cutLines(e.lines, c).map((lines, q) => ({ name: names[si][q], lines })) : [{ ...e, name: names[si][0] }]; })) : song.en;
+  return { body: joinP(next), order: song.order ? order : song.order, en, timing, made: [...cuts.keys()].map(si => [P[si].name, names[si]]) };
+}
