@@ -11,6 +11,7 @@
 //   4б. rebuild.py  — стара розмітка гірша за звук: зібрати час акордів наново (сітка 16-х, ноти басу); береться лише коли суддя
 //      (rebuildlib.mjs: яку частку часу світиться той акорд, що звучить) бачить помітний виграш. Розмітку людини (mt.by) не перебудовуємо
 //   4г. ongrid.py (bargrid.py) — такти з кліка: акорди на долях, повтори частини слухаємо разом, межі частин — на такт; акорд — над складом, на якому його беруть
+//   4д. ear.py      — акорди лише зі звуку (earmodel.json): частина, де текст бреше чи мовчить, отримує те, що справді грають
 //   1а, 4в. repeats.mjs — прохід, який на записі співають, а в розмітці його немає; акорди лише над першим рядком — колом на всю частину
 // Не чіпає: підтверджену розмітку (meta.ok; --ok — переслухати її, позначка ok.re), пісні без розмітки 'mt' чи без треків.
 // Нові акорди в програшах лише пропонує (журнал), не вписує. Час підсвітки за звуком не зсуває (на затверджених піснях 4 з 4 — проти слуху).
@@ -18,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildModule } from '../../unit.mjs';
-import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putLines, share } from './rebuildlib.mjs';
+import { chordHints, chordsByOrder, fillLoops, judge, rebuildPlain, rebuildSong, rebuildSung, onGrid, putBare, sungLines, fillWords, firstChord, putEar, putLines, share } from './rebuildlib.mjs';
 import { unfoldBars } from './barsheet.mjs';
 import { headLoops, missingPasses, withLoops, withPasses } from './repeats.mjs';
 import { harmonyLate, keepSure, lowTimes, oneClock, partsList, notJustTime, snapToBass, sungEnd, unpinPedal, keepHandTimes, firstInPart, firstToMark } from './soundfit.mjs';
@@ -54,6 +55,13 @@ const heardWords = id => {
   const d = path.join(process.env.GRACE_WORK || path.join(process.env.HOME || '', '.grace-analyzer/work'), 'align', `svc-${id}`);
   if (!fs.existsSync(d)) return [];
   return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && fs.existsSync(`${d}/${x}/words.json`)).map(x => JSON.parse(fs.readFileSync(`${d}/${x}/words.json`, 'utf8')).flatMap(s => s.w || []));
+};
+// Літери, які чути в записах служіння (ukear.py), і зсув кожного запису відносно доріжок: [[файл, с]…]
+const heardLetters = (id, base) => {
+  const d = path.join(process.env.GRACE_WORK || path.join(process.env.HOME || '', '.grace-analyzer/work'), 'align', `svc-${id}`);
+  if (!fs.existsSync(d)) return [];
+  const ms = new Map(d1(['--command', `SELECT id, delay_ms ms FROM tg_audio WHERE song_id = ${id} AND channel = 'drive' AND delay_ms <> 0`])[0].results.map(x => [x.id, x.ms]));
+  return fs.readdirSync(d).filter(x => /^r\d+$/.test(x) && ms.has(+x.slice(1)) && fs.existsSync(`${d}/${x}/uk.npz`)).map(x => [`${d}/${x}/uk.npz`, (ms.get(+x.slice(1)) - base) / 1000]);
 };
 const W = s => M.sectionWords(s).map(w => w.text).join(' ');
 const inPart = (mt, t) => mt.m.findLast(x => x[0] <= t + 0.05)?.[1];
@@ -206,7 +214,6 @@ for (const id of ids) {
           if (next !== body && fits) { body = next; B1 = B2; mt.s = M.sheetPrints(B1); say(`   акорди над складами, що звучать: частин ${Object.keys(G.text).length}`); }
         } }
       } catch (ex) { say('   за тактами:', String(ex.stderr || ex).trim().split('\n').pop()); }
-      fs.rmSync(`${D}/st`, { recursive: true, force: true });
     }
     if (fs.existsSync(`${D}/low.json`) && (TIME || !mt.by)) {
       const own = mt.by ? () => null : sungEnd(mt), lt = lowTimes(mt, chordHints(M, meta, B1).passes, JSON.parse(fs.readFileSync(`${D}/low.json`, 'utf8')), own, held);
@@ -235,6 +242,30 @@ for (const id of ids) {
     }
     if (TIME && fs.existsSync(`${D}/segs.json`)) { const h = harmonyLate(mt.c, JSON.parse(fs.readFileSync(`${D}/segs.json`, 'utf8')), mt.m.map(x => x[0]), held, m0.timing.mt.hc || []); mt.c = h.c; if (h.moves.length) say(`   гармонія звучить раніше за підсвітку: ${h.moves.map(x => `${x[0]} ${x[1]}→${x[2]}`).join('; ')}`); }
     if (TIME) { const f = firstInPart(mt.c, mt.m, m0.timing.mt.hc); mt.c = f.c; for (const x of f.moves) say(`   перший акорд — у своїй частині: ${x[0]} ${x[1]}→${x[2]}`); }
+    // ── 4д. Слух (ear.py): акорди, яких у тексті бракує або які там не ті, — лише зі звуку доріжок, усі повтори частини разом. Береться по частинах
+    // і лише там, де світиться помітно більше того, що звучить. Текст, який правила людина, не чіпаємо
+    let ear = null;
+    if (!TIME && !m0.hand && !m0.timing.mt.by && !m0.timing.mt.hc?.length && fs.existsSync(`${D}/ear.npz`)) try {
+      const H = chordHints(M, meta, B1), secs = sungLines(body, B1.map(s => s.name)), song = {}, WT = M.wordTrack(meta, M.timingOf(meta, B1, 'mt'), B1, 'mt');
+      for (const p of H.passes) {
+        const ws = WT.filter(w => w.run === p.run && w.t >= p.t0 - 0.6 && w.t < p.t1 - 0.05).sort((a, b) => a.t - b.t); if (!p.words || ws.length !== p.words) continue;
+        p[ws.every(w => w.exact) ? 'ws' : 'we'] = ws.map(w => [w.t, w.t + (w.dur || 0.3)]);
+      }
+      secs.forEach((s, si) => { if (s) song[si] = s.lines; });
+      const files = st.map(x => { const own = TRACKS && path.join(TRACKS, path.basename(x[2])); return [own && fs.existsSync(own) ? own : `${D}/st/${x[0]}.mp3`, x[1], x[2], x[0]]; });
+      fs.writeFileSync(`${D}/ear-in.json`, JSON.stringify({ passes: H.passes, c: mt.c, time: meta.time, bpm: meta.bpm, files, song, ears: heardLetters(id, st[0]?.[1] || 0), words: B1.map(s => M.sectionWords(s).map(w => w.text)), wa: mt.wa, l: mt.l, ln: mt.ln }));
+      sh(PY, ['-I', `${HERE}/ear.py`, D], env);
+      const E = JSON.parse(fs.readFileSync(`${D}/ear.json`, 'utf8')), next = putEar(body, B1.map(s => s.name), E.text), B2 = M.parseSong(next);
+      say(`   на слух (${E.grid}): світиться те, що звучить — ${Math.round(E.was * 100)}%, може — ${Math.round(E.now * 100)}%`);
+      if (E.words && (E.words.add || E.words.moved)) { mt.wa = E.words.wa; if (mt.l) mt.l = E.words.l; if (mt.ln) mt.ln = E.words.ln; say(`   слова за записом: додано ${E.words.add}, пересунуто ${E.words.moved}`); }
+      if (next !== body && B2.length === B1.length && B2.every((s, i) => W(s) === W(B1[i]) && (E.take.includes(i) || K(s) === K(B1[i])))) {
+        if (Object.keys(E.text).length > E.take.length) say(`   акорди над складами, які чути в записі: частин ${Object.keys(E.text).length}`);
+        for (const si of E.take) say(`   акорди зі звуку: ${B1[si].name} — ${K(B1[si]) || '—'} → ${E.seq[si].join(' ')} (${Math.round(E.part[si][0] * 100)}% → ${Math.round(E.part[si][1] * 100)}%)`);
+        const end = mt.m.at(-1)?.[1] === -1 ? [mt.m.at(-1)] : []; ear = E; body = next; B1 = B2;
+        mt.c = E.c; mt.m = [...E.m.map((t, k) => [t, H.passes[k].si]), ...end.filter(x => x[0] > E.m.at(-1))]; mt.s = M.sheetPrints(B1);
+      }
+    } catch (ex) { say('   на слух:', String(ex.stderr || ex).trim().split('\n').pop()); }
+    fs.rmSync(`${D}/st`, { recursive: true, force: true });
     // Поставлене людиною — останнє слово за нею
     const hand = keepHandTimes(m0.timing.mt.c, mt.c, m0.timing.mt.hc); mt.c = hand.c;
     if (hand.n) say(`   поставлені вручну — на місці: ${hand.n}`);
@@ -243,15 +274,15 @@ for (const id of ids) {
       const k = keepSure(m1.timing.mt.c, mt.c, mt.m.map(x => x[0]), c => { const w = mt.c; mt.c = c; try { return litOf(meta, B1); } finally { mt.c = w; } }, s0);
       if (k.back.length) { mt.c = k.c; s1 = k.n; say(`   лишаю в своїй частині: ${k.back.map(x => `${x[0]} ${x[1]}→${x[2]}`).join('; ')}`); }
     }
-    if (s1 < s0) { say(`— новий час гірший за той, що є (акордів на місці: ${s0} → ${s1}), тож лишили як було`); continue; }
+    if (s1 < s0 && !ear) { say(`— новий час гірший за той, що є (акордів на місці: ${s0} → ${s1}), тож лишили як було`); continue; }
     const m0t = m0.timing.mt;
-    const changed = body !== b0 || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || JSON.stringify(mt.ln || []) !== JSON.stringify(m0t.ln || []);
+    const changed = body !== b0 || JSON.stringify(mt.c) !== JSON.stringify(m0t.c) || JSON.stringify(mt.m) !== JSON.stringify(m0t.m) || ['ln', 'wa', 'l'].some(k => JSON.stringify(mt[k] || []) !== JSON.stringify(m0t[k] || []));
     for (const a of pr.adds || []) say(`   пропоную додати ${a.ch} (частина ${a.si + 1}, ${a.t.map(t => t.toFixed(1) + ' с').join(', ')}) — не вписано`);
     if (TIME) nt = mt.c.filter(x => !m0t.c.some(y => y[1] === x[1] && Math.abs(x[0] - y[0]) <= 0.02)).length;
     if (!changed && !m0t.rt && !TIME) { say('✓ змін немає — акорди вже на місці'); continue; }
     if (TIME && !nt && !heard && imp.skip.some(x => /погано збігається/.test(x))) { say('— звук погано збігається з розміткою, час акордів не перевірено'); continue; }
-    const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : 'змін немає — акорди вже на місці'), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && 'розмітка за звуком', re && 'час акордів зібрано наново за звуком', grid && 'акорди на долях за кліком', np && `пропущені проходи ${np}`, loops.size && 'кола акордів на всю частину'].filter(Boolean).join(', ');
-    let set = `json_set(meta, '$.timing.mt.c', json('${q(JSON.stringify(mt.c))}'), '$.timing.mt.m', json('${q(JSON.stringify(mt.m))}'), '$.timing.mt.s', json('${q(JSON.stringify(mt.s))}')${mt.ln && JSON.stringify(mt.ln) !== JSON.stringify(m0t.ln) ? `, '$.timing.mt.ln', json('${q(JSON.stringify(mt.ln))}')` : ''}`;
+    const what = [TIME && (nt ? `поправлено час акордів: ${nt}` : 'змін немає — акорди вже на місці'), !TIME && pr.moves?.length && `на інше слово ${pr.moves.length}`, !TIME && pr.snaps?.length && `на початок складу ${pr.snaps.length}`, imp.changed && 'розмітка за звуком', re && 'час акордів зібрано наново за звуком', grid && 'акорди на долях за кліком', ear && `акорди зі звуку — частин ${ear.take.length}, над складами — ${Object.keys(ear.text).length}`, np && `пропущені проходи ${np}`, loops.size && 'кола акордів на всю частину'].filter(Boolean).join(', ');
+    let set = `json_set(meta, '$.timing.mt.c', json('${q(JSON.stringify(mt.c))}'), '$.timing.mt.m', json('${q(JSON.stringify(mt.m))}'), '$.timing.mt.s', json('${q(JSON.stringify(mt.s))}')${['wa', 'l'].filter(k => mt[k] && JSON.stringify(mt[k]) !== JSON.stringify(m0t[k])).map(k => `, '$.timing.mt.${k}', json('${q(JSON.stringify(mt[k]))}')`).join('')}${mt.ln && JSON.stringify(mt.ln) !== JSON.stringify(m0t.ln) ? `, '$.timing.mt.ln', json('${q(JSON.stringify(mt.ln))}')` : ''}`;
     if (m0.ok && !TIME) set += `, '$.ok.re', json('${q(JSON.stringify({ at: new Date().toISOString(), why: 'Акорди над складами за звуком треків: ' + what }))}')`;
     set += ')';
     if (TIME) set = `json_set(json_remove(${set}, '$.timing.mt.rt'), '$.timing.mt.au', '${new Date().toISOString()}')`;

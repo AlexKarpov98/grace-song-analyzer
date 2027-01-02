@@ -153,7 +153,7 @@ def onsyl(lines, syl, chords, lag=.3, was=()):
         spot += [(li, s + x, t, 0) for x, t in zip(c, ts)]
         nxt = syl[k + 1][0] if k + 1 < len(syl) else 1e9
         # після витягнутого слова — лише коли до наступного далеко; на межі рядків акорд належить початку нового рядка
-        if nxt - ts[-1] > 1.5: spot.append((li, s + len(w), ts[-1], nxt - (0 if k + 1 < len(syl) and toks[k + 1][0] == li else .7)))
+        if nxt - ts[-1] > 1.5: spot.append((li, s + len(w), ts[-1], nxt - (0 if k + 1 < len(syl) and toks[k + 1][0] == li else .35)))
     def cost(t, x):
         if x[3]: return .5 if t > x[2] + .5 and x[3] - t - lag > 1 else 9
         d = x[2] - t - lag; d = -d if d < 0 else d * 1.15

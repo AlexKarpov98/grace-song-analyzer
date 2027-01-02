@@ -77,7 +77,7 @@ def to_majmin(lp):
     return np.log(out + 1e-9)
 
 
-def probs(path, voca=False, f=None):
+def probs(path, voca=False, f=None, full=False):
     ck = weights(voca)
     m = BTC_model(config={**CFG, 'num_chords': 170 if voca else 25}); m.load_state_dict(ck['model']); m.eval()
     if f is None: f, _ = features(path)
@@ -90,7 +90,7 @@ def probs(path, voca=False, f=None):
             h, _ = m.self_attn_layers(torch.from_numpy(x[None, i:i + T]))
             out.append(torch.log_softmax(m.output_layer.output_projection(h), -1)[0].numpy())
     lp = np.concatenate(out)[:len(f.T)].T
-    if voca: lp = to_majmin(lp)
+    if voca and not full: lp = to_majmin(lp)
     return lp, np.arange(lp.shape[1]) * STEP
 
 

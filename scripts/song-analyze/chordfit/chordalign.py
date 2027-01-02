@@ -8,7 +8,10 @@ NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
 PC = {'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'Fb': 4, 'E#': 5, 'F': 5, 'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'Cb': 11, 'H': 11}
 NAMEX = re.compile(r'click|клік|guide|cue|count|metronome', re.I)
 # готові зведення й голоси — не гармонія (Auto буває іншою версією; голос лише плутає акорди)
-SKIPX = re.compile(r'\bauto\b|\bai\b|instrumental|playback|full ?mix|\bmix\b|vocal|вокал|bgv|choir|lead|vox|talkback|fx\b', re.I)
+SKIPX = re.compile(r'\bauto\b|\bai\b|instrumental|playback|full ?mix|\bmix\b|vocal|вокал|bgv|choir|lead|vox|alto|tenor|sopran|harmonies|talkback|fx\b', re.I)
+# назва каже певніше за звук: тихі барабани з тональним дзвоном здавались гармонією, синтезаторний бас — клавішами
+DRUMX = re.compile(r'drum|\bperc|clap|\btoms?\b|shaker|tambour|cymb|snare|\bkick|барабан|ударн', re.I)
+BASSX = re.compile(r'\bbass\b|\bbass ?\d|\bбас\b', re.I)
 
 PART = re.compile(r'playback\s*\((?=\s*(?:bass|бас|other|piano|keys|guitar|synth|strings|drums?)\b)', re.I)
 
@@ -33,7 +36,7 @@ rows = [l.split(' ', 2) for l in open(f'{D}/list.txt').read().strip().split('\n'
 os.makedirs(f'{D}/st', exist_ok=True)
 cache = f'{D}/feat.npz'   # лише ознаки (бас хромою, ролі доріжок): самі зведення не зберігаємо — місце на диску
 need = not (os.path.exists(cache) and os.path.exists(f'{D}/beats.json') and os.path.exists(f'{D}/btc.npz'))
-if not need and 'lc' not in np.load(cache).files: need = True
+if not need and ('lc' not in np.load(cache).files or not os.path.exists(f'{D}/ear.npz')): need = True
 if not need:
     zf = np.load(cache); roles = json.loads(str(zf['roles']))
 else:
@@ -67,8 +70,8 @@ else:
         H, P = librosa.decompose.hpss(S)
         perc = float((P ** 2).sum() / max(1e-9, (H ** 2).sum() + (P ** 2).sum()))
         cen = float(np.median(librosa.feature.spectral_centroid(S=S, sr=SR / 2)))
-        if NAMEX.search(name) or perc > 0.55: role = 'удари'; drums += y
-        elif cen < 350: role = 'бас'; bass += y; harm += 0.5 * y
+        if NAMEX.search(name) or DRUMX.search(name) or perc > 0.55 and not BASSX.search(name): role = 'удари'; drums += y
+        elif BASSX.search(name) or cen < 350: role = 'бас'; bass += y; harm += 0.5 * y
         else: role = 'гармонія'; harm += y
         roles.append([name, role, round(perc, 2), round(cen)])
     for f in os.listdir(f'{D}/st'): os.remove(f'{D}/st/{f}')   # лише копії з Диска; теку хмари не чіпаємо
@@ -87,8 +90,14 @@ lpj = f'{D}/btc.npz'
 if need:
     w = f'{D}/_harm.wav'; sf.write(w, harm / max(1e-6, np.abs(harm).max()), SR)
     import btcchords
-    lp, t = btcchords.probs(w, voca=True)
+    f, _ = btcchords.features(w); full, t = btcchords.probs(w, voca=True, f=f, full=True); lp = btcchords.to_majmin(full)
     np.savez(lpj, lp=lp, t=t); os.remove(w)
+    # для ear.py: усі 170 класів, ноти гармонії (від C3) й низу (C1…B3) з того самого спектра
+    p = np.exp(f[:144]); hc, lo = np.zeros((12, p.shape[1]), np.float32), np.zeros((12, p.shape[1]), np.float32)
+    for k in range(144):
+        if k >= 48: hc[k // 2 % 12] += p[k]
+        if k < 72: lo[k // 2 % 12] += p[k]
+    np.savez_compressed(f'{D}/ear.npz', lp=full.astype(np.float16), step=btcchords.STEP, hc=hc.astype(np.float16), lo=lo.astype(np.float16))
 z = np.load(lpj); lp, tl = z['lp'], z['t']
 P = np.exp(lp)   # 25 × кадрів
 if need:

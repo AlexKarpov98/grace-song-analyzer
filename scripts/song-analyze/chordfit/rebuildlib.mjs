@@ -102,14 +102,21 @@ export function inline(lines) {
   if (wait.length) flush();
   return out;
 }
+/** Рядок заголовка кожної частини тексту; текст до першого заголовка («Автор: …») — теж частина, її заголовок — рядок −1. Не зійшлось — []. */
+export function headLines(body, names) {
+  const raw = body.split('\n'), head = l => HEAD.exec(l)?.[1].trim(), at = []; let i = 0;
+  const top = raw.findIndex(l => l.trim()); if (names.length > 1 && top >= 0 && !HEAD.test(raw[top]) && raw.some(l => head(l) === names[1])) { at.push(-1); i = 1; }
+  raw.forEach((l, k) => { if (i < names.length && head(l) === names[i]) { at.push(k); i++; } });
+  return i === names.length ? at : [];
+}
 /** Рядки частин тексту для ongrid.py: [{ from, n, lines }] — частини без слів не чіпаємо; n — скільки рядків було в тексті. */
 export function sungLines(body, names) {
-  const raw = body.split('\n'), out = []; let i = 0;
-  raw.forEach((l, k) => { if (i < names.length && HEAD.exec(l)?.[1].trim() === names[i]) { out.push({ from: k + 1, lines: [] }); i++; } else out.at(-1)?.lines.push(l); });
-  return i !== names.length ? [] : out.map(s => {
-    while (s.lines.length && !s.lines.at(-1).trim()) s.lines.pop();
-    const n = s.lines.length, lines = n ? inline(s.lines) : null;
-    return lines?.length ? { from: s.from, n, lines } : null;
+  const raw = body.split('\n'), at = headLines(body, names);
+  return at.map((a, k) => {
+    const ls = raw.slice(a + 1, at[k + 1] ?? raw.length); if (a < 0) return null;
+    while (ls.length && !ls.at(-1).trim()) ls.pop();
+    const n = ls.length, lines = n ? inline(ls) : null;
+    return lines?.length ? { from: a + 1, n, lines } : null;
   });
 }
 export const bare = l => l.replace(CH, '').replace(/ +/g, ' ').trim();
@@ -144,13 +151,22 @@ export function putLines(body, secs, text) {
 }
 /** Програш чи вступ без акордів у тексті → рядки тактів, які чути в доріжках. names — частини по порядку, text — { № частини: рядки }. */
 export function putBare(body, names, text) {
-  const raw = body.split('\n'), at = []; let i = 0;
-  raw.forEach((l, k) => { if (i < names.length && HEAD.exec(l)?.[1].trim() === names[i]) { at.push(k); i++; } });
-  if (i !== names.length) return body;
+  const raw = body.split('\n'), at = headLines(body, names); if (!at.length) return body;
   for (const [si, ls] of Object.entries(text || {}).sort((a, b) => b[0] - a[0])) {
     const a = at[si] + 1, b = at[+si + 1] ?? raw.length, own = raw.slice(a, b);
     if (own.some(l => /[\p{L}\p{N}]/u.test(l))) continue;
     raw.splice(a, b - a, ...ls, ...(b < raw.length ? [''] : []));
+  }
+  return raw.join('\n');
+}
+
+/** Частини з новими рядками цілком (акорди зі звуку): { № частини: рядки }; порожні рядки між частинами лишаються. */
+export function putEar(body, names, text) {
+  const raw = body.split('\n'), at = headLines(body, names); if (!at.length) return body;
+  for (const [si, ls] of Object.entries(text || {}).sort((a, b) => b[0] - a[0])) {
+    const a = at[si] + 1; let b = at[+si + 1] ?? raw.length;
+    while (b > a && !raw[b - 1].trim()) b--;
+    raw.splice(a, b - a, ...ls, ...(b === a && at[+si + 1] === a ? [''] : []));
   }
   return raw.join('\n');
 }

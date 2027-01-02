@@ -62,3 +62,20 @@ def align(words, a, b, em):
     al, sc = F.forced_align(x, torch.tensor([ids]), blank=blank); got = {}
     for s, k in zip(F.merge_tokens(al[0], sc[0].exp(), blank=blank), own): got.setdefault(k, []).append(s)
     return [{'p': float(sum(s.score for s in got[k]) / len(got[k])), 't': (i0 + got[k][0].start) * dt} if got.get(k) else None for k in range(len(words))]
+
+
+def chars(words, a, b, em):
+    """Те саме, що align, але з часом кожної літери: [[(№ літери в слові, секунда)…], певність] на слово; слово без літер — None; не вміщаються — None."""
+    import torch, torchaudio.functional as F
+    E, dt, voc, blank = em; ids, own = [], []
+    for k, w in enumerate(words):
+        low = re.sub("[’ʼ`‘]", "'", str(w).lower()); alt = LAT.get(re.sub(r"\W", '', low)); n = [(i, voc[c]) for i, c in enumerate(alt or low) if c in voc and (c.isalpha() or c == "'")]
+        if not n: continue
+        if ids and '|' in voc: ids.append(voc['|']); own.append(None)
+        ids += [x for _, x in n]; own += [(k, i * len(low) / len(alt) if alt else i) for i, _ in n]
+    i0 = max(0, int(a / dt)); x = E[i0:max(0, int(b / dt))].unsqueeze(0)
+    if not ids or x.shape[1] < len(ids) * 1.3: return None
+    al, sc = F.forced_align(x, torch.tensor([ids]), blank=blank); got = {}
+    for s, k in zip(F.merge_tokens(al[0], sc[0].exp(), blank=blank), own):
+        if k: got.setdefault(k[0], []).append((k[1], (i0 + s.start) * dt, float(s.score)))
+    return [[[x[:2] for x in got[k]], sum(x[2] for x in got[k]) / len(got[k])] if got.get(k) else None for k in range(len(words))]

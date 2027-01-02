@@ -541,7 +541,7 @@ def word_ears(song, d, wa, body, marks=()):
             except Exception as ex: log(f'   голос мультитреку: {str(ex)[:120]}')
         if not src: return wa, None
         h = 0.3 if uk else wordsure.HEARD
-        wa, add = wordsure.fill(wa, words, marks, src, h); wa, n = wordsure.seams(wa, words, src, h); ears = [wordsure.listen(wa, words, *x) for x in src]
+        wa, add = wordsure.fill(wa, words, marks, src, h); wa, more = wordsure.lend(wa, words, marks, src, h); add += more; wa, n = wordsure.seams(wa, words, src, h); ears = [wordsure.listen(wa, words, *x) for x in src]
         if n or add: log(f'   слова на стиках частин: {n}, додано без часу: {add}')
         wa2, moved = wordsure.settle(wa, ears, h)
         if moved: ears = [wordsure.listen(wa2, words, *x) for x in src]   # пересунуті слова слухаємо ще раз на новому місці

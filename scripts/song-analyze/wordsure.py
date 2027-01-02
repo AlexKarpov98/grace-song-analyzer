@@ -80,12 +80,14 @@ def fill(wa, words, marks, ears, heard=HEARD):
         for w in out:
             if w[1] == si and a - 1.5 <= w[0] < b + 0.5: have.setdefault(w[2], w)
         miss = [i for i in range(len(words[si])) if i not in have]
-        if not miss or not have: continue
+        if not miss: continue
         best = None
         for em, off, align in ears:
             if a - 0.7 - off < 0: continue
             r = align(words[si], a - 0.7 - off, b + 0.5 - off) or []
             if len(r) != len(words[si]) or not all(r): continue
+            # прохід без жодного слова в часі: лише коли чути майже все, а не поодинокі збіги
+            if not have and (sum(x['p'] >= heard for x in r) < 0.7 * len(r) or len(r) < 4): continue
             known = [abs(r[i]['t'] + off - have[i][0]) for i in have]
             # зіставлення, що не збігається з уже відомими словами, — не доказ
             if sum(d <= 0.5 for d in known) < 0.6 * len(known): continue
@@ -103,6 +105,37 @@ def fill(wa, words, marks, ears, heard=HEARD):
             if t[0] <= lo or t[-1] >= hi: continue
             nx = t[1:] + [min(hi, t[-1] + 0.6)]
             add += [[x, si, i, round(max(0.06, min(1.5, y - x)), 2)] for x, i, y in zip(t, g, nx)]
+    return sorted(out + add, key=lambda x: x[0]), len(add)
+
+
+def lend(wa, words, marks, ears, heard=HEARD, near=0.4):
+    """Прохід, де чути не все, бере час слів із повного проходу тієї самої частини: ритм той самий, відступ — спільний для всіх слів. Лише коли
+    почуте в цьому проході лягає на той ритм (≥ 60 % слів). → (нові wa, скільки додано)."""
+    out = [list(w) for w in sorted(wa, key=lambda x: x[0])]; add = []; M = sorted(marks, key=lambda m: m[0]); own = []
+    for k, m in enumerate(M):
+        a, b = m[0], M[k + 1][0] if k + 1 < len(M) else m[0] + 60; h = {}
+        for w in out:
+            if w[1] == m[1] and a - 1.5 <= w[0] < b + 0.5: h.setdefault(w[2], w)
+        own.append((a, b, h))
+    for k, m in enumerate(M):
+        si = m[1]; a, b, have = own[k]; n = len(words[si]) if 0 <= si < len(words) else 0
+        if n < 4 or len(have) == n: continue
+        full = [own[q][2] for q in range(len(M)) if q != k and M[q][1] == si and len(own[q][2]) == n]; best = None
+        for f in full:
+            for em, off, align in ears:
+                if a - 0.7 - off < 0: continue
+                r = align(words[si], a - 0.7 - off, b + 0.5 - off) or []
+                if len(r) != n: continue
+                d = [r[i]['t'] + off - f[i][0] if r[i] else None for i in range(n)]; known = sorted(x for x in d if x is not None)
+                if len(known) < 0.8 * n: continue
+                mid = known[len(known) // 2]; ok = [x is not None and abs(x - mid) < near for x in d]
+                if any(abs(have[i][0] - f[i][0] - mid) > 0.6 for i in have): continue
+                if sum(ok) >= 0.6 * n and (best is None or sum(ok) > best[0]): best = (sum(ok), [round(r[i]['t'] + off if ok[i] and r[i]['p'] >= heard else f[i][0] + mid, 2) for i in range(n)], f)
+        if not best: continue
+        t = [have[i][0] if i in have else x for i, x in enumerate(best[1])]
+        if any(y <= x for x, y in zip(t, t[1:])) or t[0] < a - 1.5 or t[-1] >= b + 0.5: continue
+        new = [[t[i], si, i, *best[2][i][3:4]] for i in range(n) if i not in have]; add += new
+        own[k] = (a, b, {**have, **{w[2]: w for w in new}})
     return sorted(out + add, key=lambda x: x[0]), len(add)
 
 
@@ -174,12 +207,13 @@ def held(wa, env, off, step=0.05, longest=8.0):
     env — гучність вокалу кроком step у часі запису. Лише подовжуємо, і не далі наступного слова."""
     out = [list(w) for w in sorted(wa, key=lambda x: x[0])]; n = 0
     at = lambda t: env[int((t - off) / step)] if 0 <= int((t - off) / step) < len(env) else 0.0
+    floor = 0.05 * sorted(env)[int(0.95 * (len(env) - 1))] if env else 0.0   # тихіше за це — у записі тут не співають
     for i, w in enumerate(out):
         if len(w) < 4: continue
         hi = min(out[i + 1][0] if i + 1 < len(out) else 1e9, w[0] + longest); e = w[0] + w[3]
         if hi - e < 0.6: continue
         own = sorted(at(w[0] + step * k) for k in range(max(1, int(w[3] / step)))); thr = 0.3 * own[int(0.8 * (len(own) - 1))]
-        if thr <= 0: continue
+        if thr <= 0.3 * floor: continue
         quiet, t = 0.0, e
         while t < hi and quiet < 0.25:   # коротше за чверть секунди — приголосний чи подих у слові
             if at(t) > thr: e, quiet = t + step, 0.0
