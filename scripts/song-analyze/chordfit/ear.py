@@ -298,7 +298,7 @@ def sung(P, ks, runs, e, W, ears):
     got = []
     for k in ks:
         a, b = float(e[runs[k][1]]), float(e[min(runs[k][2], len(e) - 1)]); f = P[k].get('first'); n = P[k + 1].get('first') if k + 1 < len(P) else None
-        lo = min(a - .9, f - .3) if f is not None and a - 4 < f < b else a - .9; hi = b + .25 if n is None or n > b else max(a + 1, n - .05)
+        lo = (f - .5 if f > a + 3 else min(a - .9, f - .3)) if f is not None and a - 4 < f < b else a - .9; hi = b + .25 if n is None or n > b else max(a + 1, n - .05)
         for em, off in ears:
             r = ukear.chars(W, lo - off, hi - off, em)
             if not r or any(x is None for x in r) or float(np.mean([x[1] for x in r])) < .25: continue   # цей прохід співають інакше чи його не чути
@@ -317,6 +317,13 @@ def even(ln, W, T):
         n = sum(len(G.cuts(w)) for w in r); k = 0
         for w in r: m = len(G.cuts(w)); out.append([(i + .75 * (k + j) / n) * T / len(rows) for j in range(m)]); k += m
     return out
+
+
+def intro(seq, t, per):
+    """Програш під тією самою міткою, що й слова (перше слово — на кроці t, пізніше за такт): акорди, які відзвучали до співу, — окремим рядком тактів
+    перед текстом, а не над першими складами. → (акорди над словами, [рядок тактів] або [])"""
+    k = sum(b[0] <= t - .5 for b in seq[1:])
+    return (seq, []) if t < 1.25 * per or k < 2 else (seq[k:], bars(seq[k][0], seq[:k], per))
 
 
 def retext(P, runs, seqs, e, song, take, per, ears=()):
@@ -341,8 +348,9 @@ def retext(P, runs, seqs, e, song, take, per, ears=()):
     for si, (ln, rs, key) in use.items():
         mid = [[float(np.median([r[i][j] for r in rs])) for j in range(len(w))] for i, w in enumerate(rs[0])]
         for x, y in zip(mid, mid[1:]): y[:] = [max(v, x[-1] + .01) for v in y]
-        new = G.onsyl(ln, mid, [[t * u, n] for t, n in seqs[si]], lag if key == 'ws' else 0)
-        if new: out[si] = new
+        q, row = intro(seqs[si], mid[0][0] / u if key else 0, per)
+        new = G.onsyl(ln, mid, [[t * u, n] for t, n in q], lag if key == 'ws' else 0)
+        if new: out[si] = row + new
     return out
 
 
