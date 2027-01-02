@@ -174,6 +174,7 @@ export {
   enToSub,
   likeLine,
   noShout,
+  partsOf,
   slideEn,
   subKey,
   subMap,
