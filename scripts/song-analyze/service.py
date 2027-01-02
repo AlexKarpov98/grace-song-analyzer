@@ -522,6 +522,13 @@ def word_ears(song, d, wa, body, marks=()):
             uk, em = False, falign.cached(rd)
             if not em: continue
             src.append((em, off, lambda txt, a, b, em=em: falign.align(None, txt, a, b, em)))
+        if uk and src:   # голос самого мультитреку, якщо він співає наш текст, — ще один свідок (чистий, без гурту)
+            try:
+                import stemear, ukear
+                own = stemear.find(os.path.join(d, 'raw')); em = ukear.cached(stemear.voice(own, os.path.join(d, 'stemvox'))) if own else None
+                one = (em, 0.0, lambda txt, a, b, em=em: ukear.align(txt, a, b, em)) if em else None
+                if one and stemear.same_words(wordsure.listen(wa, words, *one), len(wa), 0.3): src.append(one); log(f'   слова: слухаємо й голос мультитреку — {os.path.basename(own)}')
+            except Exception as ex: log(f'   голос мультитреку: {str(ex)[:120]}')
         if not src: return wa, None
         h = 0.3 if uk else wordsure.HEARD
         wa, add = wordsure.fill(wa, words, marks, src, h); wa, n = wordsure.seams(wa, words, src, h); ears = [wordsure.listen(wa, words, *x) for x in src]
