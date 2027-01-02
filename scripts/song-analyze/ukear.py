@@ -4,6 +4,7 @@ import os, re
 
 NAME = 'Yehor/wav2vec2-xls-r-300m-uk-with-small-lm'
 SR, STEP, PAD = 16000, 20, 2
+HOP = 320 / SR   # крок моделі, с: сталий. Не ділимо час на кількість кроків — крайові кроки губляться, і слова пливуть на 0,06 с за хвилину
 # латинські слова співають українськими звуками
 LAT = {'gloria': 'глорія', 'in': 'ін', 'excelsis': 'екшельсіс', 'deo': 'део', 'hallelujah': 'алилуя', 'amen': 'амінь'}
 _M = {}
@@ -29,21 +30,21 @@ def cached(rd):
     import numpy as np, torch, json
     f, wav = os.path.join(rd, 'uk.npz'), os.path.join(rd, 'vocals.wav')
     if os.path.exists(f):
-        z = np.load(f); return torch.from_numpy(z['e'].astype('float32')), float(z['dt']), json.loads(str(z['voc'])), int(z['blank'])
+        z = np.load(f); return torch.from_numpy(z['e'].astype('float32')), HOP if abs(float(z['dt']) - HOP) < 1e-4 else float(z['dt']), json.loads(str(z['voc'])), int(z['blank'])
     if not os.path.exists(wav): return None
     import soundfile as sf, librosa
     M = model(); y, sr = sf.read(wav, always_2d=True)
     y = librosa.resample(y.mean(axis=1).astype('float32'), orig_sr=sr, target_sr=SR)
-    out, dt = [], None
+    out, n = [], round(STEP / HOP)
     with torch.inference_mode():
         for a in range(0, len(y) // SR, STEP):
             s = max(0, a - PAD); x = y[s * SR:(a + STEP + PAD) * SR]
             if len(x) < SR // 2: break
             x = (x - x.mean()) / (x.std() + 1e-6)
-            lp = torch.log_softmax(M['net'](torch.from_numpy(x).unsqueeze(0)).logits, -1)[0].cpu(); k = len(x) / SR / len(lp)
-            out.append(lp[int((a - s) / k):int((a - s + STEP) / k)]); dt = dt or STEP / len(out[0])
+            lp = torch.log_softmax(M['net'](torch.from_numpy(x).unsqueeze(0)).logits, -1)[0].cpu(); k = round((a - s) / HOP)
+            out.append(lp[k:k + n])
     if not out: return None
-    E = torch.cat(out)
+    E, dt = torch.cat(out), HOP
     np.savez_compressed(f, e=E.numpy().astype('float16'), dt=dt, voc=json.dumps(M['voc']), blank=M['blank'])
     return E, dt, M['voc'], M['blank']
 
